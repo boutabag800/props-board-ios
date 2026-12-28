@@ -1,0 +1,442 @@
+#!/usr/bin/env node
+// Local stand-in for the props-board API, so the app can be developed and tested without the
+// live site or a real account. Every player and number here is made up.
+//
+//   node MockServer/server.mjs            -> http://localhost:8787
+//
+// Log in with the test account in MockServer/seed.json. Point the app at it from the login
+// screen's "Server" field, or launch the Simulator build with:
+//   xcrun simctl launch booted Mr.Tea.PropsBoard -props.serverURL http://localhost:8787
+
+import http from 'node:http';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const SEED = JSON.parse(fs.readFileSync(path.join(HERE, 'seed.json'), 'utf8'));
+const PORT = Number(process.env.PORT || 8787);
+
+// ---------- deterministic randomness ----------
+const hash = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+const rng = seed => { let a = hash(seed); return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; };
+const normal = (r, mean, sd) => mean + sd * Math.sqrt(-2 * Math.log(1 - r() + 1e-12)) * Math.cos(2 * Math.PI * r());
+const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+const median = a => { if (!a.length) return 0; const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+const mean = a => a.length ? a.reduce((p, c) => p + c, 0) / a.length : 0;
+const round1 = v => Math.round(v * 10) / 10;
+const norm = s => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
+
+// ---------- leagues ----------
+// [board abbreviation, key used by the defence tables, city, nickname]
+const NBA = [['ATL','ATL','Atlanta','Hawks'],['BOS','BOS','Boston','Celtics'],['BKN','BKN','Brooklyn','Nets'],['CHA','CHA','Charlotte','Hornets'],['CHI','CHI','Chicago','Bulls'],['CLE','CLE','Cleveland','Cavaliers'],['DAL','DAL','Dallas','Mavericks'],['DEN','DEN','Denver','Nuggets'],['DET','DET','Detroit','Pistons'],['GSW','GS','Golden State','Warriors'],['HOU','HOU','Houston','Rockets'],['IND','IND','Indiana','Pacers'],['LAC','LAC','LA','Clippers'],['LAL','LAL','Los Angeles','Lakers'],['MEM','MEM','Memphis','Grizzlies'],['MIA','MIA','Miami','Heat'],['MIL','MIL','Milwaukee','Bucks'],['MIN','MIN','Minnesota','Timberwolves'],['NOP','NO','New Orleans','Pelicans'],['NYK','NY','New York','Knicks'],['OKC','OKC','Oklahoma City','Thunder'],['ORL','ORL','Orlando','Magic'],['PHI','PHI','Philadelphia','76ers'],['PHX','PHX','Phoenix','Suns'],['POR','POR','Portland','Trail Blazers'],['SAC','SAC','Sacramento','Kings'],['SAS','SA','San Antonio','Spurs'],['TOR','TOR','Toronto','Raptors'],['UTA','UTAH','Utah','Jazz'],['WAS','WSH','Washington','Wizards']]
+  .map(([ab, key, city, nick]) => ({ ab, key, name: `${city} ${nick}`, nick }));
+const T = (ab, name) => ({ ab, key: ab, name, nick: name.split(' ').pop() });
+const NFL = [T('NYG','New York Giants'), T('DET','Detroit Lions'), T('GB','Green Bay Packers'), T('CHI','Chicago Bears'), T('DAL','Dallas Cowboys'), T('PHI','Philadelphia Eagles'), T('MIN','Minnesota Vikings'), T('WAS','Washington Commanders')];
+const NHL = [T('EDM','Edmonton Oilers'), T('WSH','Washington Capitals'), T('TOR','Toronto Maple Leafs'), T('FLA','Florida Panthers'), T('BOS','Boston Bruins'), T('NSH','Nashville Predators'), T('VGK','Vegas Golden Knights'), T('WPG','Winnipeg Jets')];
+const NCAAB = [T('COR','Cornell Big Red'), T('WASH','Washington'), T('GONZ','Gonzaga Bulldogs'), T('ARIZ','Arizona Wildcats'), T('UCLA','UCLA Bruins'), T('ORE','Oregon Ducks')];
+const LEAGUE = { NBA, NFL, NHL, NCAAB };
+const team = (sport, ab) => LEAGUE[sport].find(t => t.ab === ab);
+
+const HOUR = 3600e3;
+const START = Math.ceil(Date.now() / HOUR) * HOUR;
+const at = h => new Date(START + h * HOUR).toISOString();
+const SCHEDULE = [
+  { sport: 'NBA', away: 'NOP', home: 'TOR', t: at(2.5) }, { sport: 'NBA', away: 'CLE', home: 'BOS', t: at(3) },
+  { sport: 'NBA', away: 'GSW', home: 'PHX', t: at(4) }, { sport: 'NBA', away: 'MIN', home: 'DEN', t: at(5.5) },
+  { sport: 'NFL', away: 'NYG', home: 'DET', t: at(3.25) }, { sport: 'NFL', away: 'GB', home: 'CHI', t: at(27) },
+  { sport: 'NHL', away: 'EDM', home: 'WSH', t: at(2) }, { sport: 'NHL', away: 'TOR', home: 'FLA', t: at(2.5) },
+  { sport: 'NCAAB', away: 'COR', home: 'WASH', t: at(5) },
+].map(g => ({ ...g, game: `${team(g.sport, g.away).name} @ ${team(g.sport, g.home).name}` }));
+
+// ---------- players ----------
+const FIRST = 'Avery Blake Cal Dario Eli Finn Gabe Hollis Ira Jude Kai Lane Milo Nico Omar Pax Quinn Reid Seth Tobin Uri Vance Wes Xavi Yuri Zane Arlo Beck Cruz Dane Emery Flynn Gray Hale Idris Jett Knox Luca Marek Noel Otis Penn Rafe Sol Teo Ugo Vito Wynn'.split(' ');
+const LAST = 'Abbott Barlow Castell Draper Eastman Fenwick Garrick Hollowell Ingram Jarvis Kessler Lockwood Marlow Northcott Oakes Prescott Quimby Radcliff Sandoval Thackeray Underhill Vasquez Whitlock Yarrow Zeller Ashby Brannock Colfax Dunmore Ellery Farrow Glover Hartwell Irby Jennings Keane Langley Mercer Nash Orton Pike Rowan Sterling Thorne Upton Vaughn Wilder'.split(' ');
+const usedNames = new Set();
+function makeName(seed) {
+  const r = rng('name' + seed);
+  for (let i = 0; i < 200; i++) {
+    const n = `${FIRST[Math.floor(r() * FIRST.length)]} ${LAST[Math.floor(r() * LAST.length)]}`;
+    if (!usedNames.has(n)) { usedNames.add(n); return n; }
+  }
+  return 'Player ' + seed;
+}
+
+const SEASON_GAMES = { NBA: 28, NFL: 14, NHL: 34, NCAAB: 12 };
+const GAP_DAYS = { NBA: 2.3, NFL: 7, NHL: 2.2, NCAAB: 4 };
+const NBA_ROLES = [['G', 1], ['G', 0.8], ['G', 0.5], ['F', 0.9], ['F', 0.55], ['C', 0.85], ['C', 0.45]];
+const NBA_COMBOS = { 'points+assists': ['points','assists'], 'points+rebounds': ['points','rebounds'], 'points+rebounds+assists': ['points','rebounds','assists'], 'rebounds+assists': ['rebounds','assists'], 'blocks+steals': ['blocks','steals'] };
+
+function baseStats(sport, pos, w) {
+  if (sport === 'NBA' || sport === 'NCAAB') {
+    const k = sport === 'NBA' ? 1 : 0.7;
+    return {
+      points: [k * (8 + 20 * w), 0.3], rebounds: [k * (pos === 'C' ? 6 + 6 * w : pos === 'F' ? 4 + 4 * w : 2.5 + 2.5 * w), 0.35],
+      assists: [k * (pos === 'G' ? 3 + 5 * w : pos === 'F' ? 2 + 2 * w : 1.5 + 2 * w), 0.4],
+      threePointersMade: [pos === 'G' ? 1.2 + 2 * w : pos === 'F' ? 1 + 1.2 * w : 0.3, 0.6],
+      steals: [0.6 + 0.8 * w, 0.8], blocks: [pos === 'C' ? 0.8 + 1.2 * w : pos === 'F' ? 0.4 + 0.5 * w : 0.2 + 0.2 * w, 0.9],
+    };
+  }
+  if (sport === 'NFL') return ({
+    QB: { passing_yards: [240, 0.2], passing_touchdowns: [1.7, 0.6], rushing_yards: [18, 0.7] },
+    RB: { rushing_yards: [70, 0.35], receiving_yards: [22, 0.6], receiving_receptions: [3, 0.5] },
+    WR: { receiving_yards: [45 + 35 * w, 0.45], receiving_receptions: [3.5 + 3 * w, 0.4] },
+    TE: { receiving_yards: [40, 0.5], receiving_receptions: [3.8, 0.4] },
+    K: { kicking_totalPoints: [7.5, 0.4] },
+  })[pos];
+  return pos === 'G' ? { goalie_saves: [27, 0.22] }
+    : { points: [0.5 + 0.8 * w, 1], assists: [0.3 + 0.5 * w, 1.1], shots_onGoal: [2 + 1.6 * w, 0.5] };
+}
+
+function combos(sport, v) {
+  if (sport === 'NBA') for (const [k, parts] of Object.entries(NBA_COMBOS)) v[k] = parts.reduce((a, p) => a + v[p], 0);
+  if (sport === 'NCAAB') for (const k of ['points+assists', 'points+rebounds', 'points+rebounds+assists']) v[k] = NBA_COMBOS[k].reduce((a, p) => a + v[p], 0);
+  if (sport === 'NHL' && v.points != null) v['goals+assists'] = v.points;
+  return v;
+}
+
+const PLAYERS = [];   // { name, sport, team (board abbr), key, pos, w, base, log: [{ meta, vals, min }] newest first }
+function buildTeam(sport, t, opp) {
+  const roles = sport === 'NBA' ? NBA_ROLES
+    : sport === 'NFL' ? [['QB', 1], ['RB', 0.9], ['WR', 1], ['WR', 0.5], ['TE', 0.7], ['K', 0.6]]
+    : sport === 'NHL' ? [['C', 1], ['LW', 0.7], ['RW', 0.5], ['D', 0.4], ['G', 0.8]]
+    : [['G', 1], ['G', 0.6], ['F', 0.8], ['C', 0.7]];
+  const pool = LEAGUE[sport].filter(x => x.ab !== t.ab);
+  // one shared schedule per team, so teammates' game tags line up
+  const sr = rng('sched' + sport + t.ab), games = [];
+  let day = 1;
+  for (let i = 0; i < SEASON_GAMES[sport]; i++) {
+    const d = new Date(Date.now() - day * 86400e3);
+    const o = i === 3 || i === 11 ? opp : pool[Math.floor(sr() * pool.length)];
+    games.push({ meta: `${d.getMonth() + 1}/${d.getDate()}|${sr() < 0.5 ? 'vs' : '@'}|${o.key}`, opp: o.key });
+    day += Math.max(1, Math.round(GAP_DAYS[sport] + (sr() - 0.5) * 1.6));
+  }
+  roles.forEach(([pos, w], i) => {
+    const name = makeName(`${sport}${t.ab}${i}`), r = rng('log' + name), base = baseStats(sport, pos, w);
+    const log = [];
+    for (const g of games) {
+      if (r() < (i === 1 ? 0.22 : 0.06)) continue;                       // missed game
+      const vals = {};
+      for (const [k, [m, cv]] of Object.entries(base)) vals[k] = Math.max(0, Math.round(normal(r, m, Math.max(0.7, m * cv))));
+      log.push({ meta: g.meta, opp: g.opp, vals: combos(sport, vals), min: Math.round(clamp(normal(r, 18 + 18 * w, 4), 6, 44)) });
+    }
+    PLAYERS.push({ name, sport, team: t.ab, key: t.key, pos, w, base, log });
+  });
+}
+for (const g of SCHEDULE) {
+  const a = team(g.sport, g.away), h = team(g.sport, g.home);
+  buildTeam(g.sport, a, h); buildTeam(g.sport, h, a);
+}
+const findPlayer = (name, sport) => PLAYERS.find(p => p.name === name && (!sport || p.sport === sport));
+
+// ---------- props ----------
+const BOOKS = ['draftkings', 'fanduel', 'betmgm', 'caesars', 'espnbet'];
+const american = p => { p = clamp(p, 0.04, 0.96); const v = p >= 0.5 ? -Math.round(100 * p / (1 - p)) : Math.round(100 * (1 - p) / p); return (v > 0 ? '+' : '') + v; };
+const implied = a => { const n = parseFloat(a); return n < 0 ? -n / (-n + 100) : 100 / (n + 100); };
+const pct = (vals, n, line, under) => { const a = vals.slice(0, n); if (!a.length) return null; const hit = a.filter(v => under ? v < line : v > line).length; return Math.round(100 * hit / a.length); };
+const oldMeetings = (p, stat, n) => { const r = rng('h2h' + p.name + stat), [m, cv] = statBase(p, stat); return Array.from({ length: n }, () => Math.max(0, Math.round(normal(r, m, Math.max(0.7, m * cv))))); };
+function statBase(p, stat) {
+  if (p.base[stat]) return p.base[stat];
+  const parts = stat === 'goals+assists' ? ['points'] : stat.split('+');
+  return [parts.reduce((a, k) => a + (p.base[k] ? p.base[k][0] : 0), 0), 0.3];
+}
+
+const UPDATED = new Date(START - 2 * HOUR).toISOString().replace(/\.\d+Z$/, 'Z');
+const ROWS = [];
+for (const g of SCHEDULE) {
+  for (const p of PLAYERS.filter(x => x.sport === g.sport && (x.team === g.away || x.team === g.home))) {
+    const oppTeam = team(g.sport, p.team === g.away ? g.home : g.away);
+    for (const stat of Object.keys(p.log[0] ? p.log[0].vals : {})) {
+      const r = rng('prop' + p.name + stat), vals = p.log.map(x => x.vals[stat]);
+      const med = median(vals.slice(0, 20));
+      const main = Math.max(0.5, Math.floor(med) + (r() < 0.55 ? 0.5 : -0.5));
+      const lines = [[main, 1]];
+      if (main >= 6 && r() < 0.4) lines.push([Math.max(0.5, main - (main >= 20 ? 3 : 2)), 0]);
+      for (const [line, isMain] of lines) {
+        const h2hVals = p.log.filter(x => x.opp === oppTeam.key).map(x => x.vals[stat]).concat(oldMeetings(p, stat, 6));
+        const season = pct(vals, 999, line, false) ?? 50;
+        const fair = clamp(0.25 + 0.5 * season / 100, 0.22, 0.82);
+        const n = isMain ? 1 + Math.floor(r() * 5) : 1;
+        const picked = [...BOOKS].sort(() => r() - 0.5).slice(0, n);
+        const outlier = n >= 3 && r() < 0.3 ? picked[0] : null;
+        const books = picked.map(b => {
+          const over = american(fair * 1.045 + (r() - 0.5) * 0.03 - (b === outlier ? 0.06 : 0));
+          const under = american((1 - fair) * 1.045 + (r() - 0.5) * 0.03);
+          return r() < 0.18 ? `${b}|${over}` : `${b}|${over}/${under}`;
+        });
+        const best = [...books].sort((x, y) => implied(x.split('|')[1]) - implied(y.split('|')[1]))[0].split('|')[0];
+        const row = {
+          avg_l10: round1(mean(vals.slice(0, 10))), avg_l5: round1(mean(vals.slice(0, 5))), book: best, books: books.join(','),
+          game: g.game, game_time: g.t, hit_h2h: pct(h2hVals, 999, line, false), hit_l10: pct(vals, 10, line, false),
+          hit_l20: pct(vals, 20, line, false), hit_l30: pct(vals, 30, line, false), hit_l5: pct(vals, 5, line, false),
+          hit_season: pct(vals, 999, line, false), is_main: isMain, line, opp: oppTeam.nick.toLowerCase(), player: p.name,
+          spark: JSON.stringify(vals.slice(0, 10)), sport: g.sport, stat, team: p.team, updated_at: UPDATED,
+        };
+        row._und = { und_h2h: pct(h2hVals, 999, line, true), und_l10: pct(vals, 10, line, true), und_l20: pct(vals, 20, line, true), und_l30: pct(vals, 30, line, true), und_l5: pct(vals, 5, line, true), und_season: pct(vals, 999, line, true) };
+        row._pos = p.pos;
+        ROWS.push(row);
+      }
+    }
+  }
+}
+const wkey = x => [x.game, x.player, x.stat, x.line == null ? '' : Number(x.line), x.game_time || ''].join('\u0001');
+const publicRow = (row, side) => { const { _und, _pos, ...rest } = row; return side && side !== 'over' ? { ...rest, ..._und } : rest; };
+
+// ---------- per-account state (in memory) ----------
+const sessions = new Map();     // token -> username
+const watch = new Map();        // wkey -> posted item
+let presets = [];
+const RECORD_SAMPLES = (() => {
+  const src = ROWS.filter(r => r.is_main && r.sport === 'NBA').slice(0, 4), results = ['hit', 'miss', 'push', 'dnp'];
+  return src.map((r, i) => {
+    const result = results[i], side = i === 1 ? 'under' : 'over';
+    const line = result === 'push' ? Math.ceil(r.line) : r.line;          // a push needs a whole-number line
+    const past = side === 'under' ? -1 : 1;                               // which way beats the line
+    const actual = result === 'dnp' ? null : result === 'push' ? line : line + past * (result === 'hit' ? 2.5 : -1.5);
+    return { game: r.game, player: r.player, stat: r.stat, line, sport: r.sport, team: r.team, books: r.books, side,
+      game_time: new Date(START - (26 + i * 24) * HOUR).toISOString(), result, actual };
+  });
+})();
+
+// ---------- reference tables ----------
+function dvpTable() {
+  const teams = {}, recent = {}, names = {};
+  for (const t of NBA) {
+    const r = rng('dvp' + t.key);
+    const spread = (lo, hi) => round1(lo + r() * (hi - lo));
+    teams[t.key] = {
+      G: { n: 31, points: spread(44, 54), rebounds: spread(12, 16), assists: spread(13, 17), threePointersMade: spread(5.5, 8), steals: spread(3.5, 5), blocks: spread(1.2, 2.2) },
+      F: { n: 31, points: spread(36, 46), rebounds: spread(15, 19), assists: spread(6, 9), threePointersMade: spread(4, 6), steals: spread(2.5, 3.6), blocks: spread(1.4, 2.4) },
+      C: { n: 31, points: spread(18, 26), rebounds: spread(11, 15), assists: spread(4, 6), threePointersMade: spread(0.5, 1.5), steals: spread(1, 1.7), blocks: spread(1.2, 2) },
+    };
+    recent[t.key] = Array.from({ length: 5 }, (_, i) => {
+      const d = new Date(Date.now() - (1 + i * 2) * 86400e3), f = 98 + Math.floor(r() * 30), a = 98 + Math.floor(r() * 30);
+      return { d: d.toISOString().slice(0, 10), o: NBA[Math.floor(r() * NBA.length)].key, h: r() < 0.5 ? 'home' : 'away', f, a, w: f > a };
+    });
+    names[norm(t.name)] = t.key; names[norm(t.nick)] = t.key; names[norm(t.name.replace(/\s+\S+$/, ''))] = t.key;
+  }
+  return { games: 478, teams, recent, names };
+}
+function vsTable() {
+  const vs = {};
+  for (const t of NBA) vs[t.key] = { G: [], F: [], C: [] };
+  const r = rng('vs');
+  for (const p of PLAYERS.filter(x => x.sport === 'NBA')) {
+    for (const g of p.log.slice(0, 6)) {
+      if (!vs[g.opp]) continue;
+      const d = new Date(Date.now() - (1 + Math.floor(r() * 14)) * 86400e3).toISOString().slice(0, 10);
+      vs[g.opp][p.pos].push({ n: p.name, p: p.pos, m: g.min, points: g.vals.points, rebounds: g.vals.rebounds, assists: g.vals.assists, threePointersMade: g.vals.threePointersMade, d, t: p.key });
+    }
+  }
+  return { vs };
+}
+const DVP = { nba: dvpTable(), nbavs: vsTable(), logos: { NCAAB: { COR: '172', WASH: '264', 'n:cornellbigred': '172', 'n:washington': '264' }, WNCAAB: {} } };
+
+// ---------- http ----------
+const send = (res, code, body, headers = {}) => { const s = JSON.stringify(body); res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }); res.end(s); };
+const readBody = req => new Promise(resolve => { let s = ''; req.on('data', c => { s += c; if (s.length > 1e6) req.destroy(); }); req.on('end', () => { try { resolve(JSON.parse(s || '{}')); } catch { resolve({}); } }); });
+const cookieToken = req => (/(?:^|;\s*)pb_session=([^;]+)/.exec(req.headers.cookie || '') || [])[1];
+
+function propsQuery(q) {
+  const has = k => q.has(k) && q.get(k) !== '';
+  const num = k => Number(q.get(k));
+  const side = q.get('side') || 'over';
+  let rows = ROWS.filter(r => {
+    if (has('sport') && r.sport !== q.get('sport')) return false;
+    if (has('stat') && r.stat !== q.get('stat')) return false;
+    if (has('search')) { const s = q.get('search').toLowerCase(); if (!`${r.player} ${r.team} ${r.stat} ${r.game}`.toLowerCase().includes(s)) return false; }
+    if (has('book') && !r.books.split(',').some(b => b.startsWith(q.get('book') + '|'))) return false;
+    if (has('team') && !q.get('team').split(',').includes(r.team)) return false;
+    if (has('pos') && r._pos !== q.get('pos')) return false;
+    if (has('min_line') && !(r.line >= num('min_line'))) return false;
+    if (has('max_line') && !(r.line <= num('max_line'))) return false;
+    for (const w of ['l5', 'l10', 'l20', 'season']) {
+      if (has('min_' + w) && !(r['hit_' + w] != null && r['hit_' + w] >= num('min_' + w))) return false;
+    }
+    for (const w of ['l5', 'l10', 'l20', 'l30', 'season']) {
+      if (has('minu_' + w) && !(r._und['und_' + w] != null && r._und['und_' + w] >= num('minu_' + w))) return false;
+      if (has('either_' + w) && !(Math.max(r['hit_' + w] ?? -1, r._und['und_' + w] ?? -1) >= num('either_' + w))) return false;
+    }
+    if (q.get('alt') === 'main' && !r.is_main) return false;
+    if (q.get('alt') === 'alt' && r.is_main) return false;
+    if (q.get('wl') === '1' && !watch.has(wkey(r))) return false;
+    if (has('game') && r.game !== q.get('game')) return false;
+    if (has('from') && !(r.game_time >= q.get('from'))) return false;
+    if (has('to') && !(r.game_time < q.get('to'))) return false;
+    return true;
+  });
+  const key = q.get('sort') || 'hit_l10', sign = q.get('dir') === 'asc' ? 1 : -1;
+  // a hit-rate sort follows the side being shown
+  const val = r => {
+    if (!key.startsWith('hit_') || side === 'over') return r[key];
+    const u = r._und['und_' + key.slice(4)];
+    return side === 'under' ? u : (r[key] == null && u == null ? null : Math.max(r[key] ?? -1, u ?? -1));
+  };
+  rows.sort((a, b) => {
+    const x = val(a), y = val(b);
+    if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
+    return (typeof x === 'number' ? x - y : String(x).localeCompare(String(y))) * sign || a.player.localeCompare(b.player);
+  });
+  const limit = clamp(Number(q.get('limit')) || 200, 1, 500);
+  return { rows: rows.slice(0, limit).map(r => publicRow(r, side)), total: rows.length };
+}
+
+function detail(q) {
+  const p = findPlayer(q.get('player'), q.get('sport')), stat = q.get('stat');
+  if (!p) return { vals: [], meta: [], h2h: [], h2hMeta: [], prev: [], opp: null };
+  const g = SCHEDULE.find(x => x.game === q.get('game'));
+  const opp = g ? team(p.sport, p.team === g.away ? g.home : g.away) : null;
+  const vsOpp = opp ? p.log.filter(x => x.opp === opp.key) : [];
+  const old = opp ? oldMeetings(p, stat, 6) : [];
+  const r = rng('prev' + p.name + stat), [m, cv] = statBase(p, stat);
+  return {
+    vals: p.log.map(x => x.vals[stat] ?? 0), meta: p.log.map(x => x.meta),
+    h2h: vsOpp.map(x => x.vals[stat] ?? 0).concat(old),
+    h2hMeta: vsOpp.map(x => x.meta).concat(old.map((_, i) => `${1 + (i * 2) % 12}/${3 + i * 4}|${i % 2 ? '@' : 'vs'}|${opp.key}`)),
+    prev: Array.from({ length: 60 }, () => Math.max(0, Math.round(normal(r, m * 0.92, Math.max(0.7, m * cv))))),
+    opp: opp ? opp.nick.toLowerCase() : null,
+  };
+}
+
+function lineHistory(q) {
+  const row = ROWS.find(r => r.player === q.get('player') && r.stat === q.get('stat') && r.game === q.get('game') && r.is_main);
+  if (!row) return { history: [] };
+  const r = rng('lh' + row.player + row.stat), moves = r() < 0.7, drift = row.line >= 10 ? 1 : 0.5, out = [];
+  const stamps = r() < 0.15 ? [-1] : [-30, -22, -14, -6, -1];
+  stamps.forEach((h, i) => {
+    for (const b of row.books.split(',')) {
+      const [bk, odds] = b.split('|'), last = i === stamps.length - 1;
+      const line = moves && !last ? row.line - drift * (i < 2 ? 2 : 1) + (bk === 'fanduel' && i === 2 ? drift : 0) : row.line;
+      const o = odds.split('/').map(v => { const n = parseInt(v, 10) + (last ? 0 : Math.round((r() - 0.5) * 16)); return (n > 0 ? '+' : '') + (n === 0 ? -105 : Math.abs(n) < 100 ? (n < 0 ? -100 : 100) : n); });
+      out.push({ book: bk, line: Math.max(0.5, line), over_odds: o.join('/'), seen_at: new Date(START + h * HOUR).toISOString() });
+    }
+  });
+  return { history: out };
+}
+
+function oppStat(q) {
+  const g = SCHEDULE.find(x => x.game === q.get('game')), sport = q.get('sport'), stat = q.get('stat');
+  if (!g) return { rows: [], opp: '', n: 0, avg: 0, over: 0, under: 0 };
+  const opp = team(sport, q.get('team') === g.away ? g.home : g.away), line = Number(q.get('line'));
+  const r = rng('opp' + opp.key + stat), pool = PLAYERS.filter(p => p.sport === sport && p.team !== opp.ab && p.log[0] && p.log[0].vals[stat] != null);
+  const rows = [];
+  for (let i = 0; i < 44 && pool.length; i++) {
+    const p = pool[Math.floor(r() * pool.length)], [m, cv] = statBase(p, stat);
+    const d = new Date(Date.now() - (2 + Math.floor(r() * 50)) * 86400e3);
+    rows.push({ player: i % 3 ? p.name : makeNameOnce('opp' + opp.key + i), val: Math.max(0, Math.round(normal(r, m, Math.max(0.7, m * cv)))), mt: `${d.getMonth() + 1}/${d.getDate()}|${r() < 0.5 ? 'vs' : '@'}|${opp.key}` });
+  }
+  const vals = rows.map(x => x.val);
+  return { rows, opp: opp.key, n: rows.length, avg: round1(mean(vals)), over: vals.filter(v => v > line).length, under: vals.filter(v => v < line).length };
+}
+const extraNames = new Map();
+function makeNameOnce(k) { if (!extraNames.has(k)) extraNames.set(k, makeName(k)); return extraNames.get(k); }
+
+function nbaCard(q) {
+  const p = findPlayer(q.get('player'), q.get('sport')), stat = q.get('stat');
+  if (!p) return { pos: '', extra: {}, mates: [] };
+  const series = k => ({ vals: p.log.map(x => k === 'minutes' ? x.min : (x.vals[k] ?? 0)), meta: p.log.map(x => x.meta) });
+  const mates = PLAYERS.filter(m => m.sport === p.sport && m.team === p.team)
+    .map(m => ({ player: m.name, pos: m.pos, vals: m.log.map(x => x.vals[stat] ?? 0), meta: m.log.map(x => x.meta) }));
+  return { pos: p.pos, extra: { minutes: series('minutes'), points: series('points'), assists: series('assists'), threePointersMade: series('threePointersMade') }, mates };
+}
+
+function lineup(q) {
+  const keys = (q.get('teams') || '').split(','), sport = q.get('sport');
+  const asof = new Date(START - 20 * HOUR).toISOString().slice(0, 16) + 'Z';
+  return { lineups: keys.map(k => {
+    const t = LEAGUE[sport] && LEAGUE[sport].find(x => norm(x.nick) === k || norm(x.name) === k);
+    const ps = t ? PLAYERS.filter(p => p.sport === sport && p.team === t.ab) : [];
+    return ps.length ? { team: t.key, asof, opp: '', kind: sport === 'NHL' ? 'lines' : sport === 'NFL' ? 'depth' : 'last', p: ps.slice(0, 5).map(p => ({ n: p.name, pos: p.pos })) } : null;
+  }) };
+}
+
+function zones(q) {
+  const p = findPlayer(q.get('player'), 'NBA');
+  if (!p) return {};
+  const r = rng('zones' + p.name), shots = [70, 55, 30, 28, 150].map(n => Math.round(n * (0.5 + r())));
+  const pcts = [0.64, 0.42, 0.41, 0.38, 0.35];
+  const ranks = [...Array(5)].map(() => 1 + Math.floor(r() * 30));
+  return {
+    pz: { n: p.name, t: p.key, z: shots.map((a, i) => [Math.round(a * (pcts[i] + (r() - 0.5) * 0.1)), a]), u: round1(15 + 12 * p.w) / 100, m: round1(18 + 18 * p.w), gp: p.log.length },
+    tdz: { z: shots.map((a, i) => [Math.round(a * 5 * pcts[i]), a * 5, round1((pcts[i] + (r() - 0.5) * 0.04) * 1000) / 1000, ranks[i]]), la: pcts },
+  };
+}
+
+const server = http.createServer(async (req, res) => {
+  const u = new URL(req.url, `http://localhost:${PORT}`), q = u.searchParams, route = u.pathname;
+  await new Promise(r => setTimeout(r, 40));
+
+  if (route === '/login' && req.method === 'POST') {
+    const b = await readBody(req);
+    if (String(b.username || '').trim().toLowerCase() !== SEED.username || b.password !== SEED.password) return send(res, 401, { error: 'bad login' });
+    const token = crypto.randomBytes(16).toString('hex');
+    sessions.set(token, SEED.username);
+    return send(res, 200, { ok: true }, { 'set-cookie': `pb_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000` });
+  }
+  if (route === '/logout' && req.method === 'POST') {
+    sessions.delete(cookieToken(req));
+    return send(res, 200, { ok: true }, { 'set-cookie': 'pb_session=; Path=/; Max-Age=0' });
+  }
+  if (route === '/__expire') { sessions.clear(); return send(res, 200, { ok: true, note: 'every session ended (test helper)' }); }
+  if (!route.startsWith('/api/')) return send(res, 404, { error: 'not found' });
+
+  const user = sessions.get(cookieToken(req));
+  if (!user) return send(res, 401, { error: 'login required' });
+
+  switch (route) {
+    case '/api/me': return send(res, 200, { user, admin: false });
+    case '/api/meta': {
+      const sports = [...new Set(ROWS.map(r => r.sport))].sort(), by = {};
+      for (const s of sports) by[s] = [...new Set(ROWS.filter(r => r.sport === s).map(r => r.stat))].sort();
+      return send(res, 200, { sports, books: [...BOOKS].sort(), stats: [...new Set(ROWS.map(r => r.stat))].sort(), teams: [...new Set(ROWS.map(r => r.team))].sort(), stats_by_sport: by, game_times: [...new Set(SCHEDULE.map(g => g.t))].sort(), last_updated: UPDATED });
+    }
+    case '/api/props': return send(res, 200, propsQuery(q));
+    case '/api/games': return send(res, 200, { games: SCHEDULE.filter(g => g.sport === q.get('sport')).flatMap(g => [g.away, g.home].map(t => ({ game: g.game, game_time: g.t, team: t }))) });
+    case '/api/detail': return send(res, 200, detail(q));
+    case '/api/linehistory': return send(res, 200, lineHistory(q));
+    case '/api/oppstat': return send(res, 200, oppStat(q));
+    case '/api/nbacard': return send(res, 200, nbaCard(q));
+    case '/api/zones': return send(res, 200, zones(q));
+    case '/api/lineup': return send(res, 200, lineup(q));
+    case '/api/dvp': return send(res, 200, { dvp: DVP[q.get('sport')] ?? null });
+    case '/api/grouppicks': {
+      const picks = {};
+      ROWS.filter(r => r.is_main && (!q.get('sport') || r.sport === q.get('sport'))).slice(0, 2)
+        .forEach((r, i) => { picks[`${r.game}|${r.player}|${r.stat}|${r.line}`] = { n: i + 1, who: ['sam', 'alex'].slice(0, i + 1) }; });
+      return send(res, 200, { picks });
+    }
+    case '/api/watchlist': {
+      if (req.method === 'POST') {
+        const b = await readBody(req);
+        if (!b.player || !b.stat) return send(res, 400, { error: 'player and stat are required' });
+        if (b.on) watch.set(wkey(b), b); else watch.delete(wkey(b));
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 200, { items: [...watch.values()] });
+    }
+    case '/api/watchlist/record': {
+      const items = [...[...watch.values()].map(x => ({ ...x, result: 'pending', actual: null })), ...RECORD_SAMPLES.filter(x => !x._deleted)];
+      const summary = { hit: 0, miss: 0, push: 0, dnp: 0, pending: 0 };
+      items.forEach(x => { summary[x.result]++; });
+      return send(res, 200, { items, summary });
+    }
+    case '/api/presets': {
+      if (req.method === 'POST') {
+        const b = await readBody(req), name = String(b.name || '').trim();
+        if (!name) return send(res, 400, { error: 'name is required' });
+        presets = presets.filter(p => p.name !== name);
+        if (!b.del) presets.push({ name, data: JSON.stringify(b.data || {}) });
+        return send(res, 200, { ok: true });
+      }
+      return send(res, 200, { items: presets });
+    }
+    default: return send(res, 404, { error: 'not found' });
+  }
+});
+
+// deleting a results-record pick arrives as a watchlist POST with on:false; honour it for the samples too
+const baseDelete = watch.delete.bind(watch);
+watch.delete = key => { RECORD_SAMPLES.forEach(x => { if (wkey(x) === key) x._deleted = true; }); return baseDelete(key); };
+
+server.listen(PORT, '127.0.0.1', () => console.log(`mock props-board API on http://localhost:${PORT}  (${ROWS.length} props, ${PLAYERS.length} players)`));
