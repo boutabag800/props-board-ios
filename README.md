@@ -6,29 +6,39 @@ Native SwiftUI client for the Props board at `props-board.pages.dev`. It uses th
 
 | Tab | What it does |
 |---|---|
-| **Props** | The board: sport tabs, games strip (tap a game to filter), stat tabs, search, sort, and a filter sheet with every filter from the website (side, hit-rate window, minimums, day, book, team, position, main or alternate lines, line range, odds range, recent form, watchlist only, saved filter sets). |
+| **Props** | The board: sport tabs, games strip (tap a game to filter), stat tabs, search, sort, and a filter sheet with every filter from the website (side: Over, Under, the stronger side, or both sides shown together; hit-rate window, minimums, day, book, team, position, main or alternate lines, line range, odds range, recent form, saved filter sets). |
 | **Movers** | Shortlists worked out from one league's main lines: hot streaks, top performers, target defenses (NBA), best prices and players running hot. |
-| **Watchlist** | Starred props, stored with your account (the same list as the website), and how past picks turned out. |
-| **My picks** | A slip kept on this device: collect props, choose which book's price to track, see the combined parlay odds, break-even chance and return. |
+| **My Picks** | The props you star. They are stored with your account, together with the side you starred, and are the same list the website calls its watchlist. The tab shows each pick's prices (tap a book to follow its price), what the picks come to as one parlay (odds, break-even chance, return for a stake), and how past picks turned out. |
+| **Dashboard** | The website's admin dashboard, shown only when the admin is logged in: add an account, approve or deny sign-up requests, reset or set a password, remove an account. |
 | **Settings** | Account, theme (system, light, dark), odds format. |
+
+The star is the only way to add a pick. Earlier builds had a separate Watchlist tab and a "My picks" slip kept on the phone (the + button); they are one list now. Picks left in the old slip for games still to come are offered once on the My Picks tab, to star or discard.
 
 Each prop row shows the L10 chart, best price, hit rates (L5, L10, L20, season, H2H), implied probability, defense-vs-position rank and matchup grade (NBA), and edge (last-10 average minus the line).
 
-The detail screen has the game-log chart with H2H, L5, L10, L20, season and last-season windows, Over and Under, game filters (home, away, back-to-back, minutes, defense tier, without a teammate), books, form, matchup overview, how the opponent has defended the stat, line movement, shot zones, recent trends, games played, teammate splits, injuries and projected lineups.
+The player card is laid out in two parts. The top stays put: the player's name with his position beside it, a line naming the prop ("A. Northcott - Rebounds + Assists"), the game, a bar that picks which games are counted (H2H, L5, L10, L20, and the two seasons by the year they start in, such as 2026 and 2025) with a button for the game filters (home, away, back-to-back, minutes, defense tier, without a teammate), and one tab for each of the player's props in short capitals (PTS, REB+AST, 3PTM). Everything under it scrolls.
+
+The first card has the numbers for the prop on screen: a switch between the regular line and its alternates, Over or Under, the hit rate of the selected window with the average and median, the hit rate of every other window, and the game-by-game chart. The chart has a scale down its left side with guide lines at round steps, the prop's line marked on that scale, and a light tint showing where a game counts as a hit. Then come form, books, matchup overview, the key defense card, how the opponent has defended the stat, line movement, recent trends, games played and teammate splits. The Form sentence counts the same games as the hit rate above it: the window that is selected, after the game filters. For the NBA the card also has the website's shot chart: the five zones drawn on a half court and coloured by the opponent's defense, with buttons to switch between NBA.com data and ESPN shot data, and the matchup insights under it.
+
+The key defense card ("Key TOR Rebounds + Assists Defense") shows what the opponent allows per game, with its league rank, for the stats behind the prop and then for the other main stats. It has a tab for the team as a whole and one for each position group in the backend's tables (guards, forwards, centers), and opens on the player's own group. Ranks are coloured for the side on screen: green helps it, red works against it. The backend groups players as G, F or C because that is how ESPN's box scores label them, so there are no separate point-guard or power-forward tabs, and it has no first-half or first-quarter numbers.
+
+The gold Team Breakdown button (the website's "Team info") sits at the top right and opens the same sheet as the website: team records, projected lineup, injury report (one team at a time, with a toggle) and team rankings (each side set to Offense Rank or Defense Rank, with a button that swaps them).
+
+Each piece of information has one home. The lineup and the injury report are only in Team Breakdown, starred props are only under My Picks, and a card does not repeat a number that another card on the same screen already shows.
+
+Titles, tabs, buttons, menu options and field names are in title case ("My Picks", "Team Breakdown"); sentences and notes are written as sentences.
 
 ### Where the borrowed features came from
 
 - **props.cash**: the L10 chart in each row, DvP rank, matchup grade, edge column and the Market Movers tab.
-- **Outlier**: "My picks", the insights-style hot streaks, and main or alternate lines.
+- **Outlier**: the parlay sums under My Picks, the insights-style hot streaks, and main or alternate lines.
 
 Left out on purpose: +EV and arbitrage feeds, sharp-book odds, middle betting, real-time alerts and AI summaries. The backend records prices from five retail books every few hours, which is not enough for any of them.
 
 ### Not carried over from the website (yet)
 
-- Requesting an account and the admin tools. Do those on the website.
+- Requesting an account. Do that on the website; the admin can approve it from the app's Dashboard tab.
 - Roster-only leagues (WNBA, women's college) and the "+ Roster (not playing)" view.
-- The shot chart is a list of zones, not a drawn court.
-- The team-info sheet (records by division and period, team rankings).
 - Defense-vs-position rank and matchup grade are NBA only, because that is the only league the backend has those tables for.
 
 ## How it talks to the backend
@@ -47,6 +57,21 @@ The app has no backend of its own. It calls the props-board API with the same co
    ```
 2. Log in with your Props board username and password.
 
+### On your iPhone
+
+Plug the phone in, unlock it, and run this from your own Terminal:
+
+```bash
+./install-on-iphone.sh
+```
+
+It builds, signs, installs and opens the app. Four things on Apple's side can stop it:
+
+- **Sign-in rejected.** The Apple account under Xcode › Settings › Accounts has to be signed in. The script can't ask for a password, so sign in there first.
+- **Three-app limit.** A free Apple developer account allows three of your own apps on a phone at once. Delete one from the phone to make room.
+- **Not trusted.** The first time, allow the developer on the phone under Settings › General › VPN & Device Management.
+- **Seven days.** A free account signs an app for 7 days. When Props stops opening, run the script again.
+
 ## Developing without the live site
 
 `MockServer/server.mjs` is a stand-in for the API with made-up players and numbers (Node, no dependencies):
@@ -61,7 +86,11 @@ It listens on `http://localhost:8787`. The test account is in `MockServer/seed.j
 xcrun simctl launch booted Mr.Tea.PropsBoard -props.serverURL http://localhost:8787
 ```
 
-`GET /__expire` on the mock ends every session, to test the quiet re-login.
+The mock's test account is an admin, with sample accounts and sign-up requests behind the Dashboard tab. Start it with `MOCK_ADMIN=0` to log in as an ordinary account instead (no Dashboard tab).
+
+Three test helpers: `GET /__expire` ends every session, to test the quiet re-login; `GET /__failwatch?n=1` makes the mock refuse the next star that is saved; and `GET /__short?n=1` cuts every game log to that many games, to test a player who has only just come back (`n=0` puts the full logs back).
+
+The mock can also serve the website's own page, to preview website changes against the same made-up data: start it with `SITE_DIR=/path/to/the/site/folder` and open `http://localhost:8787/__login`, which signs the browser in as the test account and goes to the board.
 
 ## Project structure
 
@@ -74,8 +103,13 @@ Hand-written project using Xcode's file-system-synchronized group (same approach
 - `PropMath.swift`: best price, edge, recent form, matchup grade, and `FilterState` (the filters, the query they build, saved filter sets)
 - `BoardModel.swift`, `BoardView.swift`, `PropRowView.swift`, `FilterSheet.swift`: the board
 - `DetailModel.swift`, `DetailView.swift`, `DetailCards.swift`: the prop detail screen
-- `MoversView.swift`, `WatchlistView.swift`, `SlipStore.swift`, `SlipView.swift`: the other tabs
-- `RefData.swift`: defense-vs-position tables, player positions, logos and injuries, fetched once per session
+- `ShotChart.swift`: the NBA shot chart (court drawing, source buttons, matchup insights)
+- `Controls.swift`: the shared toggles, text tabs, rank badges and menu pills (each answers a touch with a dip and a tick of haptic feedback, and slides its marker to the new choice)
+- `TeamInfo.swift`: the Team Breakdown button and its sheet (team records, team rankings; the lineup and injury cards are in `DetailCards.swift`)
+- `MoversView.swift`: the Movers tab
+- `MyPicksView.swift`: the My Picks tab (starred props, their prices, the parlay sums, results) and the one-time carry-over of the old on-device slip
+- `AdminView.swift`: the Dashboard tab (admin only)
+- `RefData.swift`: defense-vs-position tables, team records and rankings, player positions, logos and injuries, fetched once per session
 - `Teams.swift`, `Formatting.swift`, `Theme.swift`: league tables, odds and date formatting, colours
 
 Props is a research tool. It doesn't place bets, hold money or connect to a sportsbook.

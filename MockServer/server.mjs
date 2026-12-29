@@ -17,6 +17,10 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SEED = JSON.parse(fs.readFileSync(path.join(HERE, 'seed.json'), 'utf8'));
 const PORT = Number(process.env.PORT || 8787);
+// Optional: SITE_DIR=/path/to/the/website/folder also serves that folder's page at /, so the website
+// itself can be previewed against this mock. Its service worker is left out, so nothing is cached.
+const SITE_DIR = process.env.SITE_DIR || '';
+const SITE_TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
 
 // ---------- deterministic randomness ----------
 const hash = s => { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
@@ -186,6 +190,8 @@ const publicRow = (row, side) => { const { _und, _pos, ...rest } = row; return s
 // ---------- per-account state (in memory) ----------
 const sessions = new Map();     // token -> username
 const watch = new Map();        // wkey -> posted item
+let failWatch = 0;              // test helper: how many of the next watchlist saves to refuse (see /__failwatch)
+let shortSeason = 0;            // test helper: when set, every game log is cut to this many games (see /__short)
 let presets = [];
 const RECORD_SAMPLES = (() => {
   const src = ROWS.filter(r => r.is_main && r.sport === 'NBA').slice(0, 4), results = ['hit', 'miss', 'push', 'dnp'];
@@ -231,7 +237,34 @@ function vsTable() {
   }
   return { vs };
 }
-const DVP = { nba: dvpTable(), nbavs: vsTable(), logos: { NCAAB: { COR: '172', WASH: '264', 'n:cornellbigred': '172', 'n:washington': '264' }, WNCAAB: {} } };
+// Team records and league rankings, in the shape the daily job uploads as "dvp:nbateam".
+const DIVISIONS = { Atlantic: 'BOS BKN NY PHI TOR', Central: 'CHI CLE DET IND MIL', Southeast: 'ATL CHA MIA ORL WSH', Northwest: 'DEN MIN OKC POR UTAH', Pacific: 'GS LAC LAL PHX SAC', Southwest: 'DAL HOU MEM NO SA' };
+function teamTable() {
+  const divs = {}; for (const [d, list] of Object.entries(DIVISIONS)) for (const t of list.split(' ')) divs[t] = d;
+  // second-chance points are 0 for every team, as in the real table: clients are expected to drop that row
+  const RANGE = { efg: [50, 58], tov: [11.5, 16.5], orb: [22, 32], ftr: [20, 30], pts: [104, 122], fg: [43, 50], fg2: [50, 58], fg3: [32, 39.5], ft: [72, 83], reb: [40, 48],
+                  blk: [3.5, 6.5], stl: [6, 9.5], ato: [1.4, 2.2], paint: [40, 56], fb: [10, 19], sc: [0, 0], ts: [54, 61], pace: [96, 103] };
+  const KEYS = Object.keys(RANGE), teams = {};
+  for (const t of NBA) {
+    const r = rng('team' + t.key);
+    const side = () => Object.fromEntries(KEYS.map(k => { const [lo, hi] = RANGE[k], v = lo + r() * (hi - lo); return [k, k === 'ato' ? Math.round(v * 100) / 100 : round1(v)]; }));
+    const off = side(), def = side(), div = {};
+    for (const d of Object.keys(DIVISIONS)) { const n = d === divs[t.key] ? 6 : 5, w = Math.floor(r() * (n + 1)); div[d] = [w, n - w]; }
+    const W = Object.values(div).reduce((a, x) => a + x[0], 0), L = Object.values(div).reduce((a, x) => a + x[1], 0), G = W + L;
+    const hw = Math.min(W, Math.round(W * (0.5 + r() * 0.2))), hl = Math.min(L, (G >> 1) - hw < 0 ? 0 : Math.min(L, (G >> 1) - hw));
+    const q = {};
+    for (const k of ['1Q', '2Q', '1H', '3Q', '4Q', '2H']) { const tied = k.endsWith('H') ? 0 : Math.floor(r() * 4), w = Math.floor(r() * (G - tied + 1)); q[k] = [w, G - tied - w, tied]; }
+    teams[t.key] = { G, off, def, q, div, hv: { home: [hw, hl], away: [W - hw, L - hl] }, pace: round1((off.pace + def.pace) / 2) };
+  }
+  // rank 1 = best: on offence a high number is good except turnovers; on defence it is the other way round
+  for (const sd of ['off', 'def']) for (const k of KEYS) {
+    const lowIsGood = (k === 'tov') === (sd === 'off');
+    Object.keys(teams).sort((a, b) => lowIsGood ? teams[a][sd][k] - teams[b][sd][k] : teams[b][sd][k] - teams[a][sd][k])
+      .forEach((t, i) => { (teams[t][sd + 'r'] ||= {})[k] = i + 1; });
+  }
+  return { games: 478, teams, divs };
+}
+const DVP = { nba: dvpTable(), nbavs: vsTable(), nbateam: teamTable(), logos: { NCAAB: { COR: '172', WASH: '264', 'n:cornellbigred': '172', 'n:washington': '264' }, WNCAAB: {} } };
 
 // ---------- http ----------
 const send = (res, code, body, headers = {}) => { const s = JSON.stringify(body); res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }); res.end(s); };
@@ -290,8 +323,10 @@ function detail(q) {
   const vsOpp = opp ? p.log.filter(x => x.opp === opp.key) : [];
   const old = opp ? oldMeetings(p, stat, 6) : [];
   const r = rng('prev' + p.name + stat), [m, cv] = statBase(p, stat);
+  // a player just back from a long absence has a season of one or two games: /__short makes everyone look like that
+  const log = shortSeason > 0 ? p.log.slice(0, shortSeason) : p.log;
   return {
-    vals: p.log.map(x => x.vals[stat] ?? 0), meta: p.log.map(x => x.meta),
+    vals: log.map(x => x.vals[stat] ?? 0), meta: log.map(x => x.meta),
     h2h: vsOpp.map(x => x.vals[stat] ?? 0).concat(old),
     h2hMeta: vsOpp.map(x => x.meta).concat(old.map((_, i) => `${1 + (i * 2) % 12}/${3 + i * 4}|${i % 2 ? '@' : 'vs'}|${opp.key}`)),
     prev: Array.from({ length: 60 }, () => Math.max(0, Math.round(normal(r, m * 0.92, Math.max(0.7, m * cv))))),
@@ -351,16 +386,86 @@ function lineup(q) {
   }) };
 }
 
+// Shot zones come from two sources, as on the real board: NBA.com ("pz", "tdz") and ESPN ("pz2", "tdz2").
+// Most players have both; a few have ESPN only, and a few have neither, so both fallbacks can be seen.
 function zones(q) {
   const p = findPlayer(q.get('player'), 'NBA');
   if (!p) return {};
-  const r = rng('zones' + p.name), shots = [70, 55, 30, 28, 150].map(n => Math.round(n * (0.5 + r())));
   const pcts = [0.64, 0.42, 0.41, 0.38, 0.35];
-  const ranks = [...Array(5)].map(() => 1 + Math.floor(r() * 30));
-  return {
-    pz: { n: p.name, t: p.key, z: shots.map((a, i) => [Math.round(a * (pcts[i] + (r() - 0.5) * 0.1)), a]), u: round1(15 + 12 * p.w) / 100, m: round1(18 + 18 * p.w), gp: p.log.length },
-    tdz: { z: shots.map((a, i) => [Math.round(a * 5 * pcts[i]), a * 5, round1((pcts[i] + (r() - 0.5) * 0.04) * 1000) / 1000, ranks[i]]), la: pcts },
+  const build = (label, scale) => {
+    const r = rng(label + p.name), shots = [70, 55, 30, 28, 150].map(n => Math.round(n * scale * (0.5 + r())));
+    const ranks = [...Array(5)].map(() => 1 + Math.floor(r() * 30));
+    return {
+      player: shots.map((a, i) => [Math.round(a * (pcts[i] + (r() - 0.5) * 0.1)), a]),
+      team: { z: shots.map((a, i) => [Math.round(a * 5 * pcts[i]), a * 5, round1((pcts[i] + (r() - 0.5) * 0.04) * 1000) / 1000, ranks[i]]), la: pcts },
+    };
   };
+  const nba = build('zones', 1), espn = build('zones-espn', 1.1), kind = hash('zone-sources' + p.name) % 7;
+  return {
+    pz: kind <= 1 ? null : { n: p.name, t: p.key, z: nba.player, u: round1(15 + 12 * p.w) / 100, m: round1(18 + 18 * p.w), gp: p.log.length },
+    tdz: nba.team,
+    pz2: kind === 1 ? null : { n: p.name, t: p.key, z: espn.player, u: null, m: null, gp: null },
+    tdz2: espn.team,
+  };
+}
+
+// ---------- admin dashboard (accounts, sign-up requests, password resets) ----------
+// The same routes, rules and error wording as the real site. The test login is the admin unless
+// the server is started with MOCK_ADMIN=0, which shows the app as an ordinary account sees it.
+const IS_ADMIN = process.env.MOCK_ADMIN !== '0';
+const daysAgo = n => new Date(Date.now() - n * 86400e3).toISOString();
+let accounts = [
+  { username: 'alex', created_at: daysAgo(40), last_login: daysAgo(0.1) }, { username: 'casey.m', created_at: daysAgo(21), last_login: daysAgo(3) },
+  { username: 'jordan_k', created_at: daysAgo(12), last_login: daysAgo(9) }, { username: 'sam', created_at: daysAgo(30), last_login: daysAgo(1) },
+  { username: 'taylor-9', created_at: daysAgo(2), last_login: null },
+];
+let signups = [
+  { username: 'riley', note: 'Friend of Sam, from the Sunday group', created_at: daysAgo(0.2) },
+  { username: 'morgan22', note: '', created_at: daysAgo(1.5) },
+];
+const validUser = u => /^[a-z0-9_.-]{2,24}$/.test(u) && u !== 'admin';
+const COMMON_PW = new Set(['password', 'password1', 'password12', 'password123', '1234567890', '12345678910', 'qwertyuiop', 'qwerty12345', 'iloveyou123', 'letmein1234', 'welcome1234', 'admin12345', 'changeme123']);
+function pwProblem(pw, u) {
+  if (typeof pw !== 'string' || pw.length < 10) return 'password must be at least 10 characters';
+  if (pw.length > 128) return 'password is too long (128 max)';
+  if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return 'password needs at least one letter and one number';
+  if (u && pw.toLowerCase().includes(u)) return "password can't contain your username";
+  if (COMMON_PW.has(pw.toLowerCase()) || /^(.)\1+$/.test(pw)) return 'that password is too common, pick another';
+  return '';
+}
+async function admin(route, req, res) {
+  if (!IS_ADMIN) return send(res, 403, { error: 'admin only' });
+  if (route === '/api/admin/users' && req.method === 'GET') return send(res, 200, { users: [...accounts].sort((a, b) => a.username < b.username ? -1 : 1) });
+  if (route === '/api/admin/requests' && req.method === 'GET') return send(res, 200, { requests: [...signups].sort((a, b) => a.created_at < b.created_at ? -1 : 1) });
+  if (req.method !== 'POST') return send(res, 404, { error: 'not found' });
+  const b = await readBody(req), u = String(b.username || '').trim().toLowerCase();
+  const has = () => accounts.some(a => a.username === u);
+  if (route === '/api/admin/users') {
+    if (!validUser(u)) return send(res, 400, { error: 'username: 2-24 letters, numbers, . _ - (not admin)' });
+    const bad = pwProblem(b.password, u); if (bad) return send(res, 400, { error: bad });
+    accounts = accounts.filter(a => a.username !== u).concat({ username: u, created_at: new Date().toISOString(), last_login: null });
+    return send(res, 200, { ok: true });
+  }
+  if (route === '/api/admin/requests/approve' || route === '/api/admin/requests/deny') {
+    if (!signups.some(r => r.username === u)) return send(res, 404, { error: 'no such request' });
+    const approve = route.endsWith('approve'), taken = has();
+    signups = signups.filter(r => r.username !== u);
+    if (approve && taken) return send(res, 409, { error: 'that username already has an account; request removed' });
+    if (approve) accounts.push({ username: u, created_at: new Date().toISOString(), last_login: null });
+    return send(res, 200, { ok: true });
+  }
+  if (route === '/api/admin/users/reset') {
+    if (!validUser(u)) return send(res, 400, { error: 'bad username' });
+    const bad = pwProblem(b.password, u); if (bad) return send(res, 400, { error: bad });
+    if (!has()) return send(res, 404, { error: 'no such user' });
+    return send(res, 200, { ok: true });
+  }
+  if (route === '/api/admin/users/delete') {
+    if (!validUser(u)) return send(res, 400, { error: 'bad username' });
+    accounts = accounts.filter(a => a.username !== u);
+    return send(res, 200, { ok: true });
+  }
+  return send(res, 404, { error: 'not found' });
 }
 
 const server = http.createServer(async (req, res) => {
@@ -378,14 +483,38 @@ const server = http.createServer(async (req, res) => {
     sessions.delete(cookieToken(req));
     return send(res, 200, { ok: true }, { 'set-cookie': 'pb_session=; Path=/; Max-Age=0' });
   }
+  // test helper for the website preview: signs this browser in as the test account, with no password typed
+  if (route === '/__login') {
+    const token = crypto.randomBytes(16).toString('hex');
+    sessions.set(token, SEED.username);
+    res.writeHead(302, { 'set-cookie': `pb_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`, location: '/' });
+    return res.end();
+  }
   if (route === '/__expire') { sessions.clear(); return send(res, 200, { ok: true, note: 'every session ended (test helper)' }); }
+  if (route === '/__failwatch') { failWatch = Number(q.get('n')) || 1; return send(res, 200, { ok: true, note: `the next ${failWatch} watchlist save(s) will be refused (test helper)` }); }
+  if (route === '/__short') {
+    shortSeason = Math.max(0, Math.floor(Number(q.get('n')) || 0));
+    return send(res, 200, { ok: true, note: shortSeason ? `every game log is cut to ${shortSeason} game(s) (test helper)` : 'game logs are back to full length (test helper)' });
+  }
+  if (SITE_DIR && req.method === 'GET' && !route.startsWith('/api/')) {
+    const name = route === '/' ? 'index.html' : route.slice(1);
+    if (/^[\w.-]+$/.test(name) && name !== 'sw.js' && !name.startsWith('_')) {
+      try {
+        const body = fs.readFileSync(path.join(SITE_DIR, name));
+        res.writeHead(200, { 'content-type': SITE_TYPES[path.extname(name)] || 'application/octet-stream', 'cache-control': 'no-store' });
+        return res.end(body);
+      } catch {}
+    }
+  }
   if (!route.startsWith('/api/')) return send(res, 404, { error: 'not found' });
 
   const user = sessions.get(cookieToken(req));
   if (!user) return send(res, 401, { error: 'login required' });
 
+  if (route.startsWith('/api/admin/')) return admin(route, req, res);
+
   switch (route) {
-    case '/api/me': return send(res, 200, { user, admin: false });
+    case '/api/me': return send(res, 200, { user, admin: IS_ADMIN });
     case '/api/meta': {
       const sports = [...new Set(ROWS.map(r => r.sport))].sort(), by = {};
       for (const s of sports) by[s] = [...new Set(ROWS.filter(r => r.sport === s).map(r => r.stat))].sort();
@@ -409,6 +538,7 @@ const server = http.createServer(async (req, res) => {
     case '/api/watchlist': {
       if (req.method === 'POST') {
         const b = await readBody(req);
+        if (failWatch > 0) { failWatch--; return send(res, 500, { error: 'could not save (test helper)' }); }
         if (!b.player || !b.stat) return send(res, 400, { error: 'player and stat are required' });
         if (b.on) watch.set(wkey(b), b); else watch.delete(wkey(b));
         return send(res, 200, { ok: true });

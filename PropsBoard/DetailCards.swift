@@ -1,11 +1,5 @@
 import SwiftUI
 
-private func rankColor(_ rank: Int, of count: Int) -> Color {
-    if Double(rank) >= Double(count) * 2 / 3 { return Theme.good }
-    if Double(rank) <= Double(count) / 3 { return Theme.bad }
-    return Theme.text
-}
-
 private func note(_ text: String) -> some View {
     Text(text)
         .font(.system(size: 12))
@@ -28,8 +22,6 @@ struct MatchupCard: View {
 
     private static let stats = [("points", "Points"), ("rebounds", "Rebounds"), ("assists", "Assists"),
                                 ("threePointersMade", "3-pointers"), ("blocks", "Blocks"), ("steals", "Steals")]
-    private static let vsStats = [("points", "Points", "PTS"), ("rebounds", "Rebounds", "REB"),
-                                  ("assists", "Assists", "AST"), ("threePointersMade", "3PM", "3PM")]
 
     private func rows(_ opp: String, _ pos: String) -> [RankRow] {
         MatchupCard.stats.compactMap { key, label in
@@ -40,7 +32,7 @@ struct MatchupCard: View {
 
     var body: some View {
         if let opp = m.row.oppKey, let pos = m.position,
-           let table = ref.dvp[m.row.sport.lowercased()], let allowed = table.teams[opp] {
+           let table = ref.dvp[m.row.sport.lowercased()], table.teams[opp] != nil {
             let ranks = rows(opp, pos)
             let core = ranks.filter { ["points", "rebounds", "assists"].contains($0.id) }
             // The big grade is for this prop's own stat and side, so it matches the board.
@@ -48,30 +40,25 @@ struct MatchupCard: View {
             let own = m.matchup
             let overall = core.isEmpty ? nil : MatchupInfo(pos: pos, oppKey: opp, rank: Int(Fmt.mean(core.map { Double($0.rank) }).rounded()), count: core[0].count, value: 0)
             let grade = (own ?? overall)?.grade(for: m.side) ?? "–"
-            let points = allowed.values.reduce(0) { $0 + ($1["points"] ?? 0) }
             let group = pos == "G" ? "guards" : pos == "F" ? "forwards" : "centers"
             let oppName = Teams.display(opp, sport: m.row.sport)
 
             VStack(alignment: .leading, spacing: 12) {
-                CardTitle(text: "Matchup overview")
+                CardTitle(text: "Matchup Overview")
                 HStack(alignment: .center) {
                     VStack(spacing: 4) {
                         PlayerBadge(name: m.row.player, size: 36)
-                        Text(Fmt.lastName(m.row.name)).font(.system(size: 13, weight: .semibold))
+                        Text(Fmt.lastName(m.displayName)).font(.system(size: 13, weight: .semibold))
                     }
                     .frame(maxWidth: .infinity)
                     VStack(spacing: 0) {
                         Text(grade).font(.system(size: 30, weight: .bold)).foregroundStyle(Theme.gold)
-                        Text("Matchup grade").font(.system(size: 11)).foregroundStyle(Theme.mute)
-                        if let own {
-                            Text("\(Fmt.ordinal(own.rank)) of \(own.count)").font(.system(size: 11)).foregroundStyle(Theme.mute)
-                        }
+                        Text("Matchup Grade").font(.system(size: 11)).foregroundStyle(Theme.mute)
                     }
                     .frame(maxWidth: .infinity)
                     VStack(spacing: 4) {
                         LogoView(url: ref.logo(team: opp, sport: m.row.sport), size: 36)
                         Text(oppName).font(.system(size: 13, weight: .semibold))
-                        Text("\(Fmt.f1(points)) pts allowed").font(.system(size: 11)).foregroundStyle(Theme.mute)
                     }
                     .frame(maxWidth: .infinity)
                 }
@@ -81,31 +68,10 @@ struct MatchupCard: View {
                     note("Graded for \(Fmt.prettyStat(m.row.stat)) on the \(m.side.label.lowercased()). Across points, rebounds and assists together, \(oppName) is \(overall.grade(for: m.side)) for \(group).")
                 }
 
-                Text("Matchup favorability").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-                note("Allowed to \(group), ranked 1st (fewest) to \(Fmt.ordinal(ranks.first?.count ?? 30)) (most). A longer bar means the defense gives up more, which helps an Over and hurts an Under.")
-                ForEach(ranks) { r in
-                    VStack(spacing: 3) {
-                        HStack {
-                            Text(r.label.uppercased()).font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.text)
-                            Spacer()
-                            Text("RANK: \(Fmt.ordinal(r.rank).uppercased())")
-                                .font(.system(size: 11, weight: .semibold))
-                                .foregroundStyle(rankColor(m.side == .under ? r.count + 1 - r.rank : r.rank, of: r.count))
-                        }
-                        GeometryReader { geo in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(Theme.fill)
-                                Capsule().fill(Theme.gold.opacity(0.85))
-                                    .frame(width: geo.size.width * CGFloat(r.rank) / CGFloat(max(r.count, 1)))
-                            }
-                        }
-                        .frame(height: 10)
-                    }
-                    .accessibilityElement(children: .combine)
-                }
-
+                // The ranks behind the grade, for every position and for the team as a whole, are in the
+                // defense card that follows this one.
                 if let recent = table.recent[opp], !recent.isEmpty {
-                    Text("\(oppName) past games").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
+                    Text("\(oppName) Past Games").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(Array(recent.prefix(5).enumerated()), id: \.offset) { _, g in
@@ -125,41 +91,127 @@ struct MatchupCard: View {
                         }
                     }
                 }
-
-                versus(opp: opp, oppName: oppName, pos: pos, group: group)
-                note("\(table.games) games this season.")
             }
             .card()
         }
     }
+}
 
-    /// What players at this position did against the opponent in its recent games.
-    @ViewBuilder
-    private func versus(opp: String, oppName: String, pos: String, group: String) -> some View {
-        if let games = ref.vs[m.row.sport.lowercased()]?.vs[opp]?[pos], !games.isEmpty {
-            let shown = Array(games.prefix(8))
-            let unit = MatchupCard.vsStats.first { $0.0 == m.vsStat }?.2 ?? "PTS"
-            let avg = Fmt.mean(shown.map { $0.stats[m.vsStat] ?? 0 })
-            Text("Recent games vs \(oppName)").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
-            note("What \(group) did against \(oppName): \(Fmt.f1(avg)) \(unit) on average over \(shown.count) games.")
-            Picker("Stat", selection: $m.vsStat) {
-                ForEach(MatchupCard.vsStats, id: \.0) { s in Text(s.1).tag(s.0) }
-            }
-            .pickerStyle(.segmented)
-            ForEach(Array(shown.enumerated()), id: \.offset) { _, g in
-                HStack {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(g.name).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
-                        Text("\(Teams.display(g.team, sport: m.row.sport)) · \(String(g.date.dropFirst(5)).replacingOccurrences(of: "-", with: "/")) · \(Int(g.minutes)) min")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.mute)
+// MARK: - Key defense tool
+
+/// How the opponent defends the stats behind this prop. One tab for the team as a whole and one
+/// for each position group the defense tables have; every row gives the league rank and the amount
+/// allowed per game.
+struct DefenseToolCard: View {
+    @ObservedObject var m: DetailModel
+    @EnvironmentObject private var ref: RefData
+    /// nil until a tab is tapped: the card opens on the player's own position group
+    @State private var picked: String?
+
+    private static let overallTab = "Overall"
+    private static let base: [(key: String, label: String)] = [
+        ("points", "Points"), ("rebounds", "Rebounds"), ("assists", "Assists"),
+        ("threePointersMade", "Three Pointers Made"), ("steals", "Steals"), ("blocks", "Blocks"),
+    ]
+    /// Tab order. The tables group players as guards, forwards and centers; finer positions are
+    /// shown the same way if the tables ever carry them.
+    private static let order = ["PG", "SG", "G", "SF", "PF", "F", "C"]
+    private static let groupNames = ["G": "guards", "F": "forwards", "C": "centers", "PG": "point guards", "SG": "shooting guards",
+                                     "SF": "small forwards", "PF": "power forwards"]
+
+    private struct Row: Identifiable {
+        let id: String
+        let label: String
+        let rank: Int
+        let count: Int
+        let value: Double
+        /// one of the stats this prop is made of
+        let own: Bool
+    }
+
+    private func rows(_ opp: String, _ tab: String) -> [Row] {
+        let sport = m.row.sport
+        func find(_ stat: String) -> (rank: Int, count: Int, value: Double)? {
+            tab == Self.overallTab ? ref.overall(sport: sport, stat: stat, teamKey: opp)
+                                   : ref.rank(sport: sport, stat: stat, pos: tab, teamKey: opp)
+        }
+        let parts = m.row.stat.split(separator: "+").map(String.init)
+        let covered = !parts.isEmpty && parts.allSatisfy { RefData.statKeys.contains($0) }
+        var own: [Row] = [], rest: [Row] = []
+        // a combined prop leads with the combined number, then the stats it is made of
+        if covered, parts.count > 1, let r = find(m.row.stat) {
+            own.append(Row(id: m.row.stat, label: "\(Fmt.prettyStat(m.row.stat)) Allowed", rank: r.rank, count: r.count, value: r.value, own: true))
+        }
+        for (key, label) in Self.base {
+            guard let r = find(key) else { continue }
+            let mine = covered && parts.contains(key)
+            let row = Row(id: key, label: "\(label) Allowed", rank: r.rank, count: r.count, value: r.value, own: mine)
+            if mine { own.append(row) } else { rest.append(row) }
+        }
+        return own + rest
+    }
+
+    /// +1 when the rank helps the side on screen, -1 when it works against it. A defense that allows a
+    /// lot (a high rank number) helps an Over and hurts an Under.
+    private func tone(_ r: Row) -> Int {
+        let weak = Double(r.rank) >= Double(r.count) * 2 / 3 ? 1 : Double(r.rank) <= Double(r.count) / 3 ? -1 : 0
+        return m.side == .under ? -weak : weak
+    }
+
+    var body: some View {
+        if let opp = m.row.oppKey, let table = ref.dvp[m.row.sport.lowercased()], let byPos = table.teams[opp] {
+            let positions = Self.order.filter { byPos[$0] != nil }
+            let tabs = [Self.overallTab] + positions
+            let own = m.position.flatMap { positions.contains($0) ? $0 : nil }
+            let current = picked.flatMap { tabs.contains($0) ? $0 : nil } ?? own ?? Self.overallTab
+            let list = rows(opp, current)
+            let oppName = Teams.display(opp, sport: m.row.sport)
+
+            VStack(alignment: .leading, spacing: 8) {
+                CardTitle(text: "Key \(oppName) \(Fmt.prettyStat(m.row.stat)) Defense")
+                UnderlineTabs(tabs: tabs.map { tab in
+                                  TextTab(id: tab, title: tab == Self.overallTab ? tab : "vs \(tab)",
+                                          spoken: tab == Self.overallTab ? "Overall" : "Versus \(Self.groupNames[tab] ?? tab)")
+                              },
+                              selection: current, size: 14, spacing: 18, inset: 2) { picked = $0 }
+                VStack(spacing: 0) {
+                    HStack {
+                        Text("Stat (Per Game)").frame(maxWidth: .infinity, alignment: .leading)
+                        Text("Rank").frame(width: 52)
+                        Text("Value").frame(width: 56, alignment: .trailing)
                     }
-                    Spacer()
-                    Text(Fmt.num(g.stats[m.vsStat] ?? 0)).font(.system(size: 20, weight: .bold)).monospacedDigit().foregroundStyle(Theme.text)
-                    Text(unit).font(.system(size: 11, weight: .semibold)).foregroundStyle(Theme.mute)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.mute)
+                    .padding(.vertical, 7)
+                    ForEach(list) { r in
+                        HStack {
+                            Text(r.label)
+                                .font(.system(size: 14, weight: r.own ? .semibold : .regular))
+                                .foregroundStyle(r.own ? Theme.text : Theme.mute)
+                                .lineLimit(1)
+                                .minimumScaleFactor(0.75)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            RankBadge(rank: r.rank, tone: tone(r)).frame(width: 52)
+                            Text(Fmt.f1(r.value))
+                                .font(.system(size: 14, weight: r.own ? .semibold : .regular))
+                                .monospacedDigit()
+                                .foregroundStyle(r.own ? Theme.text : Theme.mute)
+                                .frame(width: 56, alignment: .trailing)
+                        }
+                        .padding(.vertical, 8)
+                        .overlay(alignment: .top) { Rectangle().fill(Theme.line.opacity(0.6)).frame(height: 1) }
+                        .accessibilityElement(children: .combine)
+                    }
                 }
-                .padding(.vertical, 2)
+                .padding(.horizontal, 10)
+                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .animation(.snappy(duration: 0.2), value: current)
+
+                note(current == Self.overallTab
+                     ? "What \(oppName) allows per game to all players, over \(table.games) league games this season. Rank 1 allows the fewest. Green helps the \(m.side.label), red works against it."
+                     : "What \(Self.groupNames[current] ?? current) put up per game against \(oppName). Rank 1 allows the fewest. Green helps the \(m.side.label), red works against it.")
             }
+            .card()
         }
     }
 }
@@ -220,7 +272,7 @@ struct LineMoveCard: View {
         if !m.history.isEmpty {
             let snaps = m.lineSnapshots
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "Line movement")
+                CardTitle(text: "Line Movement")
                 if snaps.count < 2 {
                     note("Only one snapshot so far. The line is recorded every few hours, so movement appears once there are at least two.")
                 } else {
@@ -302,68 +354,6 @@ struct StepLine: View {
     }
 }
 
-// MARK: - Shot zones (NBA)
-
-struct ZonesCard: View {
-    @ObservedObject var m: DetailModel
-
-    private static let names = ["Rim", "Paint", "Mid-range", "Corner 3", "Above-the-break 3"]
-    private static let places = ["at the rim", "in the paint", "from mid-range", "from the corners", "from above-the-break 3"]
-
-    var body: some View {
-        if let pz = m.zones?.player, pz.zones.count == 5, pz.zones.allSatisfy({ $0.count >= 2 }) {
-            let total = max(pz.zones.reduce(0) { $0 + $1[1] }, 1)
-            let defense = m.zones?.defense?.zones ?? []
-            let oppName = m.row.oppKey.map { Teams.display($0, sport: m.row.sport) } ?? m.row.opp.capitalized
-            let top = (0..<5).sorted { pz.zones[$0][1] > pz.zones[$1][1] }.prefix(2)
-
-            VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: defense.count == 5 ? "Shot zones · colour = opponent defense" : "Shot zones")
-                ForEach(0..<5, id: \.self) { i in
-                    let made = pz.zones[i][0], att = pz.zones[i][1]
-                    let rank = defense.count == 5 && defense[i].count >= 4 ? Int(defense[i][3]) : nil
-                    HStack(spacing: 8) {
-                        RoundedRectangle(cornerRadius: 2)
-                            .fill(rank.map { $0 <= 10 ? Theme.good : $0 >= 21 ? Theme.bad : Theme.mute } ?? Theme.mute.opacity(0.4))
-                            .frame(width: 5, height: 28)
-                        VStack(alignment: .leading, spacing: 0) {
-                            Text(ZonesCard.names[i]).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
-                            Text("\(Int((100 * att / total).rounded()))% of shots").font(.system(size: 12)).foregroundStyle(Theme.mute)
-                        }
-                        Spacer()
-                        if let rank, defense[i].count >= 3 {
-                            Text("\(oppName) allows \(Fmt.f1(defense[i][2] * 100))% (\(Fmt.ordinal(rank)))")
-                                .font(.system(size: 11))
-                                .foregroundStyle(Theme.mute)
-                        }
-                        Text(att > 0 ? "\(Int((100 * made / att).rounded()))%" : "–")
-                            .font(.system(size: 16, weight: .bold))
-                            .monospacedDigit()
-                            .foregroundStyle(Theme.text)
-                            .frame(width: 46, alignment: .trailing)
-                    }
-                }
-                if defense.count == 5 {
-                    note("Green = weak defense in that zone (allows a top-10 percentage), red = strong.")
-                }
-                ForEach(Array(top), id: \.self) { i in
-                    let share = Int((100 * pz.zones[i][1] / total).rounded())
-                    let pct = pz.zones[i][1] > 0 ? Int((100 * pz.zones[i][0] / pz.zones[i][1]).rounded()) : 0
-                    Text("**\(share)%** of \(Fmt.lastName(m.row.name))'s shots come \(ZonesCard.places[i]) (\(pct)% FG).")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.text)
-                }
-                if let u = pz.usage, let min = pz.minutes, let gp = pz.gamesPlayed {
-                    Text("Usage **\(Fmt.f1(u * 100))%** · **\(Fmt.f1(min))** min/game over \(Int(gp)) games.")
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.text)
-                }
-            }
-            .card()
-        }
-    }
-}
-
 // MARK: - Basketball extras
 
 struct TrendsCard: View {
@@ -381,12 +371,15 @@ struct TrendsCard: View {
             let unit = TrendsCard.labels.first { $0.0 == m.trend }?.2 ?? m.trend
 
             VStack(alignment: .leading, spacing: 10) {
-                CardTitle(text: "Recent trends")
+                CardTitle(text: "Recent Trends")
                 Picker("Trend", selection: $m.trend) {
                     ForEach(TrendsCard.labels.filter { card.extra[$0.0] != nil }, id: \.0) { l in Text(l.1).tag(l.0) }
                 }
                 .pickerStyle(.segmented)
-                Text("\(Fmt.lastName(m.row.name)) is averaging **\(Fmt.f1(last5))** \(unit) over the last 5 games, \(last5 >= before ? "up" : "down") from **\(Fmt.f1(before))** over the first \(n - 5) games of the season.")
+                // two averages that round to the same number are neither up nor down
+                Text(Fmt.f1(last5) == Fmt.f1(before)
+                     ? "\(Fmt.lastName(m.displayName)) is averaging **\(Fmt.f1(last5))** \(unit) over the last 5 games, the same as over the first \(n - 5) games of the season."
+                     : "\(Fmt.lastName(m.displayName)) is averaging **\(Fmt.f1(last5))** \(unit) over the last 5 games, \(last5 > before ? "up" : "down") from **\(Fmt.f1(before))** over the first \(n - 5) games of the season.")
                     .font(.system(size: 14))
                     .foregroundStyle(Theme.text)
                 GeometryReader { geo in
@@ -425,8 +418,8 @@ struct PlayedCard: View {
             let played = team.filter { $0.played }.count
             let left = max((PlayedCard.seasonGames[m.row.sport] ?? team.count) - team.count, 0)
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "Games played")
-                Text("**\(m.row.name)** · \(played)/\(team.count) team games played")
+                CardTitle(text: "Games Played")
+                Text("**\(m.displayName)** · \(played)/\(team.count) team games played")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.text)
                 // one list, so every dot has its own id in the grid: played, missed, then still to come
@@ -454,7 +447,7 @@ struct TeammatesCard: View {
         if !rows.isEmpty {
             let stat = Fmt.prettyStat(m.row.stat)
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "Teammates when \(m.row.name) \(m.side == .over ? "goes over" : "stays under") \(m.row.lineText) \(stat)")
+                CardTitle(text: "Teammates when \(m.displayName) \(m.side == .over ? "goes over" : "stays under") \(m.row.lineText) \(stat)")
                 ForEach(rows) { r in
                     HStack(spacing: 10) {
                         PlayerBadge(name: r.player, size: 30)
@@ -479,7 +472,7 @@ struct TeammatesCard: View {
                         }
                     }
                 }
-                note("Teammate \(stat.lowercased()) in the \(m.hitGameCount) games where \(Fmt.lastName(m.row.name)) \(m.side == .over ? "cleared" : "stayed under") \(m.row.lineText). % = games at or above that teammate's own season average.")
+                note("Teammate \(stat.lowercased()) in the \(m.hitGameCount) games where \(Fmt.lastName(m.displayName)) \(m.side == .over ? "cleared" : "stayed under") \(m.row.lineText). % = games at or above that teammate's own season average.")
             }
             .card()
         }
@@ -494,7 +487,7 @@ struct RosterInsightsCard: View {
         let rows = m.outSplits
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "\(m.row.team) roster insights")
+                CardTitle(text: "\(m.row.team) Roster Insights")
                 ForEach(rows) { r in
                     HStack(spacing: 10) {
                         PlayerBadge(name: r.player, size: 30)
@@ -503,7 +496,7 @@ struct RosterInsightsCard: View {
                                 Text(r.player).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
                                 TagText(text: "OUT", color: Theme.bad)
                             }
-                            Text("\(Fmt.lastName(m.row.name)) \(Fmt.f1(r.with)) to \(Fmt.f1(r.without)) \(Fmt.prettyStat(m.row.stat)), \(r.gamesWithout) games without")
+                            Text("\(Fmt.lastName(m.displayName)) \(Fmt.f1(r.with)) to \(Fmt.f1(r.without)) \(Fmt.prettyStat(m.row.stat)), \(r.gamesWithout) games without")
                                 .font(.system(size: 12))
                                 .foregroundStyle(Theme.mute)
                         }
@@ -521,41 +514,73 @@ struct RosterInsightsCard: View {
 struct InjuryCard: View {
     @ObservedObject var m: DetailModel
     @EnvironmentObject private var ref: RefData
+    /// The team whose list is on screen. nil until a team is tapped: the card opens on the player's own team.
+    @State private var picked: String?
+
+    /// A team's logo from its full name: the player's own team, or (NBA) the other one by nickname.
+    private func logo(_ name: String) -> URL? {
+        if name.lowercased() == m.row.teamName.lowercased() { return ref.logo(for: m.row) }
+        if m.row.sport == "NBA", let key = Teams.nbaNick[Fmt.lastToken(name)] {
+            return ref.logo(team: Teams.display(key, sport: "NBA"), sport: "NBA")
+        }
+        return ref.logo(team: nil, sport: m.row.sport, name: name)
+    }
+
+    /// The name on a team's half of the toggle: the nickname for the NBA, the full name elsewhere.
+    private func short(_ name: String) -> String {
+        guard m.row.sport == "NBA", let key = Teams.nbaNick[Fmt.lastToken(name)] else { return name }
+        return Teams.nickname(key, sport: "NBA")
+    }
 
     var body: some View {
-        let teams = ref.injuries(for: m.row)
-        if !teams.isEmpty {
+        let listed = ref.injuries(for: m.row)
+        if !listed.isEmpty {
             let me = Fmt.norm(m.row.player)
-            VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "Injury report")
-                ForEach(Array(teams.enumerated()), id: \.offset) { _, team in
-                    Text(team.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mute)
-                    if team.injuries.isEmpty {
-                        note("No injuries reported")
-                    }
-                    ForEach(Array(team.injuries.prefix(10).enumerated()), id: \.offset) { _, inj in
-                        let out = inj.status.lowercased().contains("out")
-                        HStack(alignment: .top, spacing: 8) {
-                            Text(inj.status)
-                                .font(.system(size: 10, weight: .bold))
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 2)
-                                .foregroundStyle(out ? Theme.bad : Theme.mid)
-                                .background(out ? Theme.loBg : Theme.mdBg, in: RoundedRectangle(cornerRadius: 5))
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(inj.name)
-                                    .font(.system(size: 14, weight: .semibold))
-                                    .foregroundStyle(Fmt.norm(inj.name) == me ? Theme.gold : Theme.text)
-                                if !inj.comment.isEmpty {
-                                    Text(String(inj.comment.prefix(130))).font(.system(size: 12)).foregroundStyle(Theme.mute)
-                                }
+            let mine = m.row.teamName.lowercased()
+            // both teams in the game get a half of the toggle, also the one with nobody on the report
+            let sides = m.row.game.components(separatedBy: " @ ").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let names = sides.count == 2 ? sides : listed.map(\.name)
+            let teams: [(name: String, injuries: [InjuryItem])] = names.map { name in
+                (name, listed.first { $0.name.lowercased() == name.lowercased() }?.injuries ?? [])
+            }
+            let current = teams.first { $0.name == picked } ?? teams.first { $0.name.lowercased() == mine } ?? teams[0]
+            VStack(alignment: .leading, spacing: 10) {
+                CardTitle(text: "Injury Report")
+                // one team at a time, switched with the toggle
+                if teams.count > 1 {
+                    PillSegmented(options: teams.map { PillOption(value: $0.name, title: short($0.name), logo: logo($0.name), spoken: $0.name) },
+                                  selection: Binding(get: { current.name }, set: { picked = $0 }),
+                                  compact: true)
+                } else {
+                    Text(current.name).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mute)
+                }
+                if current.injuries.isEmpty {
+                    note("No injuries reported for the \(current.name).")
+                }
+                ForEach(Array(current.injuries.prefix(12).enumerated()), id: \.offset) { _, inj in
+                    let out = inj.status.lowercased().contains("out")
+                    HStack(alignment: .top, spacing: 8) {
+                        Text(inj.status)
+                            .font(.system(size: 10, weight: .bold))
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .foregroundStyle(out ? Theme.bad : Theme.mid)
+                            .background(out ? Theme.loBg : Theme.mdBg, in: RoundedRectangle(cornerRadius: 5))
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(inj.name)
+                                .font(.system(size: 14, weight: .semibold))
+                                .foregroundStyle(Fmt.norm(inj.name) == me ? Theme.gold : Theme.text)
+                            // ESPN sometimes sends the status again as the note ("questionable"): that adds nothing
+                            if !inj.comment.isEmpty, inj.comment.lowercased() != inj.status.lowercased() {
+                                Text(Fmt.clipped(inj.comment, to: 130)).font(.system(size: 12)).foregroundStyle(Theme.mute)
                             }
-                            Spacer(minLength: 0)
                         }
+                        Spacer(minLength: 0)
                     }
                 }
                 note("From ESPN's public injury feed.")
             }
+            .animation(.snappy(duration: 0.2), value: current.name)
             .card()
         }
     }
@@ -584,13 +609,13 @@ struct LineupCard: View {
                 : "Starters from each team's last game (as of \(when))"
 
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "Projected lineup")
+                CardTitle(text: "Projected Lineup")
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(0..<2, id: \.self) { i in
                         column(i < teams.count ? teams[i] : nil, fallback: i < names.count ? names[i] : "")
                     }
                 }
-                note("\(how). \(m.row.name) is \(inLineup ? "" : "not ")in the projected lineup. Not a confirmed lineup.")
+                note("\(how). \(m.displayName) is \(inLineup ? "" : "not ")in the projected lineup. Not a confirmed lineup.")
             }
             .card()
         }

@@ -31,6 +31,8 @@ final class RefData: ObservableObject {
 
     /// Leagues the API has defence-vs-position tables for.
     static let dvpSports: Set<String> = ["NBA"]
+    /// Leagues the API has team records and league rankings for.
+    static let teamSports: Set<String> = ["NBA"]
     static let statKeys: Set<String> = ["points", "rebounds", "assists", "threePointersMade", "steals", "blocks"]
     static let injuryPaths = [
         "NBA": "basketball/nba", "WNBA": "basketball/wnba", "NHL": "hockey/nhl", "NFL": "football/nfl",
@@ -39,16 +41,19 @@ final class RefData: ObservableObject {
 
     @Published private(set) var dvp: [String: DvPTable] = [:]
     @Published private(set) var vs: [String: VsTable] = [:]
+    @Published private(set) var teamTables: [String: TeamTable] = [:]
     @Published private(set) var collegeLogos: [String: [String: String]] = [:]
     @Published private(set) var injuries: [String: [InjuryTeam]] = [:]
 
     private var positions: [String: [String: String]] = [:]
+    /// sport key -> normalised name -> the name as the stats feed spells it ("Donte DiVincenzo")
+    private var properNames: [String: [String: String]] = [:]
     private var rankCache: [String: (count: Int, byTeam: [String: (rank: Int, value: Double)])] = [:]
     private var started = Set<String>()
 
     func reset() {
-        dvp = [:]; vs = [:]; collegeLogos = [:]; injuries = [:]
-        positions = [:]; rankCache = [:]; started = []
+        dvp = [:]; vs = [:]; teamTables = [:]; collegeLogos = [:]; injuries = [:]
+        positions = [:]; properNames = [:]; rankCache = [:]; started = []
     }
 
     func ensureDvP(_ sport: String) async {
@@ -60,15 +65,18 @@ final class RefData: ObservableObject {
         let versus = try? await API.shared.dvpVs(key)
         if let versus {
             var map: [String: String] = [:]
+            var names: [String: String] = [:]
             for (_, byPos) in versus.vs {
                 for (pos, games) in byPos {
                     for g in games {
                         let k = Fmt.norm(g.name)
                         if map[k] == nil { map[k] = pos }
+                        if names[k] == nil { names[k] = g.name }
                     }
                 }
             }
             positions[key] = map
+            properNames[key] = names
             vs[key] = versus
         }
         if let table {
@@ -77,6 +85,20 @@ final class RefData: ObservableObject {
         }
         if table == nil || versus == nil { started.remove(tag) }   // let a later screen try again
     }
+
+    func ensureTeams(_ sport: String) async {
+        guard RefData.teamSports.contains(sport) else { return }
+        let key = sport.lowercased(), tag = "team:" + key
+        guard !started.contains(tag) else { return }
+        started.insert(tag)
+        if let table = try? await API.shared.teamTable(key), !table.teams.isEmpty {
+            teamTables[key] = table
+        } else {
+            started.remove(tag)   // let a later screen try again
+        }
+    }
+
+    func teamTable(_ sport: String) -> TeamTable? { teamTables[sport.lowercased()] }
 
     func ensureLogos() async {
         guard !started.contains("logos") else { return }
@@ -105,6 +127,12 @@ final class RefData: ObservableObject {
         positions[sport.lowercased()]?[Fmt.norm(player)]
     }
 
+    /// A player's name as the stats feed spells it, when the defence tables list him. The board's
+    /// names come from the sportsbook feed, which flattens capitals ("Donte Divincenzo").
+    func properName(of player: String, sport: String) -> String? {
+        properNames[sport.lowercased()]?[Fmt.norm(player)]
+    }
+
     /// Where `teamKey` ranks in allowing `stat` to `pos`. Combo stats ("points+assists") are summed.
     func rank(sport: String, stat: String, pos: String, teamKey: String) -> (rank: Int, count: Int, value: Double)? {
         let key = sport.lowercased()
@@ -116,6 +144,41 @@ final class RefData: ObservableObject {
             let rows = table.teams.compactMap { team, byPos -> (team: String, value: Double)? in
                 guard let stats = byPos[pos] else { return nil }
                 return (team, parts.reduce(0) { $0 + (stats[$1] ?? 0) })
+            }.sorted { $0.value != $1.value ? $0.value < $1.value : $0.team < $1.team }
+            var byTeam: [String: (rank: Int, value: Double)] = [:]
+            for (i, r) in rows.enumerated() { byTeam[r.team] = (i + 1, r.value) }
+            rankCache[cacheKey] = (rows.count, byTeam)
+        }
+        guard let cached = rankCache[cacheKey], let hit = cached.byTeam[teamKey] else { return nil }
+        return (hit.rank, cached.count, hit.value)
+    }
+
+    /// The team table's names for the stats both tables carry.
+    private static let teamTableKeys = ["points": "pts", "rebounds": "reb", "steals": "stl", "blocks": "blk"]
+
+    /// Where `teamKey` ranks in what it allows per game to every position together. Combo stats are
+    /// summed. Points, rebounds, steals and blocks are read from the team table when it has loaded, so
+    /// they are the same numbers as the Defense column of Team Breakdown; assists and three-pointers
+    /// are not in that table, so they are the position groups added together.
+    func overall(sport: String, stat: String, teamKey: String) -> (rank: Int, count: Int, value: Double)? {
+        let key = sport.lowercased()
+        guard let table = dvp[key] else { return nil }
+        let parts = stat.split(separator: "+").map(String.init)
+        guard !parts.isEmpty, parts.allSatisfy({ RefData.statKeys.contains($0) }) else { return nil }
+        let teams = teamTables[key]
+        let cacheKey = "\(key)|\(stat)|overall|\(teams == nil ? 0 : 1)"
+        if rankCache[cacheKey] == nil {
+            let rows = table.teams.compactMap { team, byPos -> (team: String, value: Double)? in
+                guard !byPos.isEmpty else { return nil }
+                var total = 0.0
+                for part in parts {
+                    if let k = RefData.teamTableKeys[part], let v = teams?.teams[team]?.defense[k] {
+                        total += v
+                    } else {
+                        total += byPos.values.reduce(0) { $0 + ($1[part] ?? 0) }
+                    }
+                }
+                return (team, total)
             }.sorted { $0.value != $1.value ? $0.value < $1.value : $0.team < $1.team }
             var byTeam: [String: (rank: Int, value: Double)] = [:]
             for (i, r) in rows.enumerated() { byTeam[r.team] = (i + 1, r.value) }

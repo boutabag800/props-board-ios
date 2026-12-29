@@ -37,17 +37,19 @@ final class BoardModel: ObservableObject {
     @Published private(set) var errorText: String?
     @Published private(set) var games: [GameCard] = []
     @Published private(set) var watch = Set<String>()
+    /// prop id -> the side each starred pick was saved on
+    @Published private(set) var watchSides: [String: Side] = [:]
     @Published private(set) var groupPicks: [String: GroupPick] = [:]
     @Published private(set) var presets: [Preset] = []
     @Published var presetName = ""
 
     static let sortOptions = [
-        SortOption(key: "hit_l10", label: "L10 hit rate"), SortOption(key: "hit_l5", label: "L5 hit rate"),
-        SortOption(key: "hit_l20", label: "L20 hit rate"), SortOption(key: "hit_season", label: "Season hit rate"),
-        SortOption(key: "hit_h2h", label: "H2H hit rate"), SortOption(key: "edge", label: "Edge"),
-        SortOption(key: "gap", label: "Best price gap"), SortOption(key: "form", label: "Recent form"),
+        SortOption(key: "hit_l10", label: "L10 Hit Rate"), SortOption(key: "hit_l5", label: "L5 Hit Rate"),
+        SortOption(key: "hit_l20", label: "L20 Hit Rate"), SortOption(key: "hit_season", label: "Season Hit Rate"),
+        SortOption(key: "hit_h2h", label: "H2H Hit Rate"), SortOption(key: "edge", label: "Edge"),
+        SortOption(key: "gap", label: "Best Price Gap"), SortOption(key: "form", label: "Recent Form"),
         SortOption(key: "dvp", label: "Matchup (DvP)"), SortOption(key: "line", label: "Line"),
-        SortOption(key: "player", label: "Player"), SortOption(key: "game_time", label: "Game time"),
+        SortOption(key: "player", label: "Player"), SortOption(key: "game_time", label: "Game Time"),
     ]
     /// Sorts the server doesn't offer: the app loads by L10 and reorders what came back.
     static let clientSorts: Set<String> = ["edge", "gap", "form", "dvp"]
@@ -133,7 +135,7 @@ final class BoardModel: ObservableObject {
         loadTask?.cancel()
         seq += 1
         booted = false
-        rows = []; total = 0; fetched = 0; games = []; watch = []; groupPicks = [:]; presets = []
+        rows = []; total = 0; fetched = 0; games = []; watch = []; watchSides = [:]; groupPicks = [:]; presets = []
         gamesSport = nil
         errorText = nil
     }
@@ -283,18 +285,28 @@ final class BoardModel: ObservableObject {
     // MARK: Watchlist
 
     func loadWatch() async {
-        if let items = try? await API.shared.watchlist() { watch = Set(items.map(\.id)) }
+        if let r = try? await API.shared.watchlist() {
+            watch = Set(r.items.map(\.id))
+            watchSides = r.sides
+        }
     }
 
     func isWatched(_ p: Prop) -> Bool { watch.contains(p.id) }
 
-    func toggleWatch(_ p: Prop) async {
+    /// The side a starred pick was saved on; for anything else, the side the board is showing.
+    func pickSide(_ p: Prop) -> Side { watchSides[p.id] ?? filters.side(for: p) }
+
+    /// Stars or unstars a prop. A star is a pick: it is saved with the side on screen (`side`,
+    /// or the board's own side setting when none is given).
+    func toggleWatch(_ p: Prop, side: Side? = nil) async {
         let on = !watch.contains(p.id)
-        if on { watch.insert(p.id) } else { watch.remove(p.id) }
+        let chosen = side ?? filters.side(for: p), before = watchSides[p.id]
+        if on { watch.insert(p.id); watchSides[p.id] = chosen } else { watch.remove(p.id); watchSides[p.id] = nil }
         do {
-            try await API.shared.setWatch(p, side: filters.side(for: p), on: on)
+            try await API.shared.setWatch(p, side: chosen, on: on)
         } catch {
             if on { watch.remove(p.id) } else { watch.insert(p.id) }
+            watchSides[p.id] = before
             return
         }
         if let picks = try? await API.shared.groupPicks(sport: filters.sport) { groupPicks = picks }
@@ -360,7 +372,7 @@ final class BoardModel: ObservableObject {
               let s = try? JSONDecoder().decode(Saved.self, from: data) else { return }
         var f = filters
         f.sport = s.sport
-        f.sideMode = ["over", "under", "both"].contains(s.sideMode) ? s.sideMode : "over"
+        f.sideMode = ["over", "under", "both", "ou"].contains(s.sideMode) ? s.sideMode : "over"
         f.window = FilterState.windows.contains(s.window) ? s.window : "l10"
         filters = f
         if BoardModel.sortOptions.contains(where: { $0.key == s.sort }) { sort = s.sort }

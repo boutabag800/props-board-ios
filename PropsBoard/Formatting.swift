@@ -144,6 +144,15 @@ enum Fmt {
         return String(format: "%02d-%02d", start % 100, (start + 1) % 100)
     }
 
+    /// The year a season starts in, which is the short name the window bar uses for it:
+    /// "2026" for 2026-27 and "2025" for the season before.
+    static func seasonYear(_ sport: String, back: Int = 0, now: Date = Date()) -> String {
+        let c = Calendar(identifier: .gregorian).dateComponents([.year, .month], from: now)
+        let y = c.year ?? 2026, m = c.month ?? 1
+        if sport == "NFL" || sport == "WNBA" { return String((m >= 3 ? y : y - 1) - back) }
+        return String((m >= 8 ? y : y - 1) - back)
+    }
+
     /// 6.5 -> "6.5", 7.0 -> "7"
     static func num(_ v: Double?) -> String {
         guard let v, v.isFinite else { return "–" }
@@ -205,6 +214,49 @@ enum Fmt {
         return out
     }
 
+    /// The short, upper-case names used on a player's prop tabs, keyed by the full name in lower case.
+    private static let shortNames: [String: String] = [
+        // basketball
+        "points": "PTS", "rebounds": "REB", "assists": "AST", "three pointers made": "3PTM", "three pointers": "3PTM",
+        "steals": "STL", "blocks": "BLK", "turnovers": "TO", "double double": "DD2", "triple double": "TD3",
+        "fantasy score": "FS", "field goals made": "FGM", "free throws made": "FTM", "offensive rebounds": "OREB",
+        "defensive rebounds": "DREB", "minutes": "MIN",
+        // football
+        "passing yards": "PASS YDS", "passing tds": "PASS TD", "pass completions": "COMP", "pass attempts": "PASS ATT",
+        "interceptions thrown": "INT", "longest completion": "LONG COMP", "rushing yards": "RUSH YDS",
+        "rush attempts": "RUSH ATT", "longest rush": "LONG RUSH", "receiving yards": "REC YDS", "receptions": "REC",
+        "longest reception": "LONG REC", "touchdowns": "TD", "combined tackles": "TKL", "solo tackles": "SOLO TKL",
+        "assisted tackles": "AST TKL", "sacks": "SACK", "defensive interceptions": "DEF INT", "extra points made": "XPM",
+        "kicking points": "KICK PTS", "passing + rushing yards": "PASS+RUSH YDS", "rushing + receiving yards": "RUSH+REC YDS",
+        // hockey and baseball
+        "goals": "G", "shots on goal": "SOG", "shots": "SOG", "saves": "SV", "blocked shots": "BLK SH",
+        "power play points": "PPP", "goals against": "GA", "hits": "HITS", "strikeouts": "K", "total bases": "TB",
+        "runs": "R", "home runs": "HR", "runs batted in": "RBI", "rbis": "RBI", "stolen bases": "SB", "walks": "BB",
+    ]
+    private static var shortCache: [String: String] = [:]
+
+    /// "points+rebounds+assists" -> "PTS+REB+AST", "threePointersMade" -> "3PTM". A stat with no short
+    /// name of its own keeps its full name, in capitals.
+    static func shortStat(_ raw: String) -> String {
+        if let hit = shortCache[raw] { return hit }
+        let pretty = prettyStat(raw)
+        let out: String
+        if let whole = shortNames[pretty.lowercased()] {
+            out = whole
+        } else {
+            out = pretty.components(separatedBy: " + ").map { shortNames[$0.lowercased()] ?? $0.uppercased() }.joined(separator: "+")
+        }
+        shortCache[raw] = out
+        return out
+    }
+
+    /// "Avery Northcott" -> "A. Northcott". A single name is left as it is.
+    static func initialName(_ name: String) -> String {
+        let words = name.split(separator: " ").map(String.init)
+        guard words.count > 1, let first = words.first?.first else { return name }
+        return "\(first). " + words.dropFirst().joined(separator: " ")
+    }
+
     /// Sort rank for the stat chips, most-used props first (same priority list as the web board).
     static func statRank(_ raw: String) -> Int {
         let pri = ["points", "rebounds", "assists", "three pointers", "points + rebounds + assists", "points + assists",
@@ -248,6 +300,23 @@ enum Fmt {
         }.joined(separator: " ")
         nameCache[raw] = out
         return out
+    }
+
+    /// Shortens long text for a card. It stops at the end of a sentence when one falls in the second
+    /// half of the allowance, and otherwise at the last whole word, marked with an ellipsis.
+    static func clipped(_ text: String, to limit: Int) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard t.count > limit else { return t }
+        let head = String(t.prefix(limit))
+        if let stop = head.range(of: ". ", options: .backwards), head.distance(from: head.startIndex, to: stop.lowerBound) >= limit / 2 {
+            return String(head[..<stop.upperBound]).trimmingCharacters(in: .whitespaces)
+        }
+        var cut = head
+        if let space = head.lastIndex(of: " "), head.distance(from: head.startIndex, to: space) >= limit / 2 {
+            cut = String(head[..<space])
+        }
+        while let last = cut.last, " ,;:-–—(".contains(last) { cut.removeLast() }
+        return cut + "…"
     }
 
     static func lastName(_ name: String) -> String {

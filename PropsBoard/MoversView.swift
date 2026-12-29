@@ -184,7 +184,7 @@ struct MoversView: View {
                 .padding(.bottom, 24)
             }
             .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle("Market movers")
+            .navigationTitle("Market Movers")
             .refreshable { await model.load(sport: current) }
             .navigationDestination(for: PropLink.self) { l in
                 DetailView(row: l.prop, side: l.side, siblings: model.rows.filter { $0.player == l.prop.player && $0.game == l.prop.game })
@@ -201,7 +201,7 @@ struct MoversView: View {
         let prices = model.bestPrices, hot = model.runningHot
 
         if !streaks.isEmpty {
-            section("Hot streaks", "Hit in at least 8 of every 10 recent games, one per player. Lines priced shorter than about -350 are left out.") {
+            section("Hot Streaks", "Hit in at least 8 of every 10 recent games, one per player. Lines priced shorter than about -350 are left out.") {
                 ForEach(streaks) { s in
                     link(s.prop, side: s.side, title: s.prop.name, detail: "\(s.side.letter) \(s.prop.lineText) \(Fmt.prettyStat(s.prop.stat)) · \(s.prop.team) \(s.prop.matchupText)",
                          value: "\(s.hits) of \(s.games)", caption: s.side == .over ? "cleared" : "stayed under", color: Theme.good)
@@ -209,15 +209,15 @@ struct MoversView: View {
             }
         }
         if !performers.isEmpty {
-            section("Top performers", "Average L10 hit rate across each player's main lines.") {
+            section("Top Performers", "Average L10 hit rate across each player's main lines.") {
                 ForEach(performers) { p in
                     link(p.best, title: p.best.name, detail: "\(p.strong) of \(p.count) lines at 70%+ · best: O \(p.best.lineText) \(Fmt.prettyStat(p.best.stat))",
-                         value: Fmt.pct(p.average), caption: "L10 avg", color: p.average >= 70 ? Theme.good : Theme.text)
+                         value: Fmt.pct(p.average), caption: "L10 Avg", color: p.average >= 70 ? Theme.good : Theme.text)
                 }
             }
         }
         if !targets.isEmpty {
-            section("Target defenses", "Tonight's weakest defenses against a position, with the best-hitting prop facing each.") {
+            section("Target Defenses", "Tonight's weakest defenses against a position, with the best-hitting prop facing each.") {
                 ForEach(targets) { t in
                     link(t.prop, title: "\(Teams.display(t.oppKey, sport: "NBA")) vs \(t.pos == "G" ? "guards" : t.pos == "F" ? "forwards" : "centers") · \(Fmt.prettyStat(t.stat))",
                          detail: "\(t.prop.name) O \(t.prop.lineText) · L10 \(Fmt.pct(t.prop.hit["l10"])) · allows \(Fmt.f1(t.value)) a game",
@@ -226,7 +226,7 @@ struct MoversView: View {
             }
         }
         if !prices.isEmpty {
-            section("Best prices", "One book is at least 2 points better than the middle of the market.") {
+            section("Best Prices", "One book is at least 2 points better than the middle of the market.") {
                 ForEach(prices) { p in
                     link(p.prop, title: p.prop.name, detail: "O \(p.prop.lineText) \(Fmt.prettyStat(p.prop.stat)) · \(Books.name(p.price.book)) \(prefs.price(p.price.odds)) · \(p.price.count) books",
                          value: "+" + Fmt.f1(p.price.gap * 100), caption: "points", color: Theme.ok)
@@ -234,7 +234,7 @@ struct MoversView: View {
             }
         }
         if !hot.isEmpty {
-            section("Running hot", "Last-5 average well past the line. The market often moves on this, so treat it as a shortlist.") {
+            section("Running Hot", "Last-5 average well past the line. The market often moves on this, so treat it as a shortlist.") {
                 ForEach(hot) { h in
                     link(h.prop, title: h.prop.name, detail: "O \(h.prop.lineText) \(Fmt.prettyStat(h.prop.stat)) · L5 avg \(Fmt.f1(h.prop.avgL5 ?? 0))",
                          value: Fmt.signed(h.past), caption: "past the line", color: Theme.good)

@@ -24,7 +24,7 @@ final class Prefs: ObservableObject {
 struct PropsBoardApp: App {
     @StateObject private var session = Session.shared
     @StateObject private var board = BoardModel()
-    @StateObject private var slip = SlipStore()
+    @StateObject private var picks = PickPrefs()
     @StateObject private var ref = RefData.shared
     @StateObject private var server = ServerConfig.shared
     @StateObject private var prefs = Prefs.shared
@@ -34,7 +34,7 @@ struct PropsBoardApp: App {
             RootView()
                 .environmentObject(session)
                 .environmentObject(board)
-                .environmentObject(slip)
+                .environmentObject(picks)
                 .environmentObject(ref)
                 .environmentObject(server)
                 .environmentObject(prefs)
@@ -74,7 +74,7 @@ struct RootView: View {
 
 struct MainTabs: View {
     @EnvironmentObject private var board: BoardModel
-    @EnvironmentObject private var slip: SlipStore
+    @EnvironmentObject private var session: Session
 
     var body: some View {
         TabView {
@@ -82,12 +82,15 @@ struct MainTabs: View {
                 .tabItem { Label("Props", systemImage: "list.bullet.rectangle") }
             MoversView()
                 .tabItem { Label("Movers", systemImage: "chart.line.uptrend.xyaxis") }
-            WatchlistView()
-                .tabItem { Label("Watchlist", systemImage: "star") }
+            // the starred props: what used to be two tabs, Watchlist and My picks
+            MyPicksView()
+                .tabItem { Label("My Picks", systemImage: "star") }
                 .badge(board.watch.count)
-            SlipView()
-                .tabItem { Label("My picks", systemImage: "checklist") }
-                .badge(slip.picks.count)
+            // the website's admin dashboard, for the admin login only (the server refuses everyone else anyway)
+            if session.isAdmin {
+                AdminView()
+                    .tabItem { Label("Dashboard", systemImage: "person.2.badge.gearshape") }
+            }
             SettingsView()
                 .tabItem { Label("Settings", systemImage: "gearshape") }
         }
@@ -120,7 +123,7 @@ struct LoginView: View {
                         .foregroundStyle(Theme.onAccent)
                         .frame(width: 64, height: 64)
                         .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Text("Props board")
+                    Text("Props Board")
                         .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(Theme.text)
 
@@ -140,13 +143,13 @@ struct LoginView: View {
                         .onSubmit { submit() }
                         .fieldStyle()
                         .accessibilityIdentifier("login.password")
-                    Toggle("Save login on this device", isOn: $remember)
+                    Toggle("Save Login on This Device", isOn: $remember)
                         .font(.system(size: 14))
                         .foregroundStyle(Theme.mute)
 
                     Button(action: submit) {
                         Group {
-                            if busy { ProgressView().tint(Theme.onAccent) } else { Text("Log in").font(.system(size: 17, weight: .semibold)) }
+                            if busy { ProgressView().tint(Theme.onAccent) } else { Text("Log In").font(.system(size: 17, weight: .semibold)) }
                         }
                         .frame(maxWidth: .infinity, minHeight: 46)
                         .foregroundStyle(Theme.onAccent)
@@ -173,7 +176,7 @@ struct LoginView: View {
                                 .fieldStyle()
                                 .accessibilityIdentifier("login.server")
                             if !server.isDefault {
-                                Button("Use the default server") { server.reset() }
+                                Button("Use the Default Server") { server.reset() }
                                     .font(.system(size: 13))
                             }
                         }
@@ -182,7 +185,7 @@ struct LoginView: View {
                         Text("Server").font(.system(size: 13)).foregroundStyle(Theme.mute)
                     }
 
-                    Text("Use the same username and password as the Props board website. Need an account? Request one on the website and the admin will approve it.")
+                    Text("Use the same username and password as the Props Board website. Need an account? Request one on the website and the admin will approve it.")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.mute)
                         .multilineTextAlignment(.center)
@@ -242,27 +245,27 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 Section("Account") {
-                    LabeledContent("Logged in as", value: session.user + (session.isAdmin ? " (admin)" : ""))
-                    Button("Log out", role: .destructive) { confirmLogout = true }
+                    LabeledContent("Logged In As", value: session.user + (session.isAdmin ? " (admin)" : ""))
+                    Button("Log Out", role: .destructive) { confirmLogout = true }
                 }
                 Section("Display") {
                     Picker("Theme", selection: $prefs.theme) {
                         ForEach(ThemePref.allCases) { Text($0.label).tag($0) }
                     }
-                    Picker("Odds format", selection: $prefs.odds) {
+                    Picker("Odds Format", selection: $prefs.odds) {
                         ForEach(OddsFormat.allCases) { Text($0.label).tag($0) }
                     }
                 }
                 Section {
-                    LabeledContent("Lines last updated", value: board.meta.lastUpdated.map { Fmt.gameTime($0) } ?? "–")
+                    LabeledContent("Lines Last Updated", value: board.meta.lastUpdated.map { Fmt.gameTime($0) } ?? "–")
                     LabeledContent("Server", value: server.baseURL.host ?? server.urlString)
                 } header: {
                     Text("Data")
                 } footer: {
-                    Text("Game times are shown in Central time. Lines and hit rates come from your Props board server; injuries come from ESPN's public feed.")
+                    Text("Game times are shown in Central time. Lines and hit rates come from your Props Board server; injuries come from ESPN's public feed.")
                 }
                 Section {
-                    Text("Props is a research tool. It doesn't place bets, hold money or connect to a sportsbook. \"My picks\" stays on this device.")
+                    Text("Props is a research tool. It doesn't place bets, hold money or connect to a sportsbook. My Picks are the props you star: they are saved with your account, and the website shows the same list as its watchlist.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -270,8 +273,8 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
             .navigationTitle("Settings")
-            .confirmationDialog("Log out of Props board?", isPresented: $confirmLogout, titleVisibility: .visible) {
-                Button("Log out", role: .destructive) { Task { await session.logout() } }
+            .confirmationDialog("Log out of Props Board?", isPresented: $confirmLogout, titleVisibility: .visible) {
+                Button("Log Out", role: .destructive) { Task { await session.logout() } }
                 Button("Cancel", role: .cancel) {}
             }
         }

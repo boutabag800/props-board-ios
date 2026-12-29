@@ -12,6 +12,8 @@ final class DetailModel: ObservableObject {
     @Published private(set) var card: NBACard?
     @Published private(set) var zones: ZonesResponse?
     @Published private(set) var lineups: [LineupTeam?] = []
+    /// Every prop the board has for this player in this game: each stat, and each line of it.
+    @Published private(set) var family: [Prop] = []
 
     /// H2H, L5, L10, L20, Season or Prev
     @Published var window = "L10" { didSet { selected = nil } }
@@ -27,7 +29,15 @@ final class DetailModel: ObservableObject {
     @Published var without = "" { didSet { selected = nil } }
 
     @Published var trend = "minutes"
-    @Published var vsStat = "points"
+
+    /// Which shot data the chart shows. nil follows the default: NBA.com, or ESPN when NBA.com has nothing.
+    @Published var zoneSource: ZoneSource?
+    /// The teams and sides compared in Team info, once the user has changed them.
+    @Published var teamPick: TeamPick?
+
+    /// The stats feed's spelling of this player's name ("Donte DiVincenzo"), once the app has learned it.
+    @Published private(set) var properName: String?
+    private var triedNames = Set<String>()
 
     private var token = 0
 
@@ -51,16 +61,70 @@ final class DetailModel: ObservableObject {
 
     var matchup: MatchupInfo? { RefData.shared.matchup(for: row, pos: position) }
 
+    /// The shot data on screen: the user's choice when that source has this player, else the default.
+    var activeZoneSource: ZoneSource? {
+        guard let zones else { return nil }
+        if let pick = zoneSource, zones.set(pick).player != nil { return pick }
+        return zones.defaultSource
+    }
+
+    /// The two teams Team info compares, with their numbers. nil when the league has no team table
+    /// or one of the teams is not in it.
+    func teamCompare(_ table: TeamTable?) -> (pick: TeamPick, a: TeamStats, b: TeamStats)? {
+        guard let table else { return nil }
+        let mine = Teams.dataKey(row.team), other = row.oppKey ?? ""
+        var pick = teamPick ?? TeamPick(a: mine, b: other)
+        if table.teams[pick.a] == nil { pick.a = mine }
+        if table.teams[pick.b] == nil { pick.b = other }
+        guard let a = table.teams[pick.a], let b = table.teams[pick.b] else { return nil }
+        return (pick, a, b)
+    }
+
+    /// The best spelling the app has for the name on screen.
+    var displayName: String {
+        properName ?? RefData.shared.properName(of: row.player, sport: row.sport) ?? row.name
+    }
+
+    /// A window's name on the bar at the top of the card. Seasons go by the year they start in:
+    /// "2026" for 2026-27, "2025" for the one before.
+    func shortLabel(_ key: String) -> String {
+        switch key {
+        case "Season": return Fmt.seasonYear(row.sport)
+        case "Prev": return Fmt.seasonYear(row.sport, back: 1)
+        default: return key
+        }
+    }
+
+    /// The position shown beside the name: the roster's own ("SG") when the player card has it,
+    /// else the one in the projected lineup, else the group the defense tables use (G, F or C).
+    var positionTag: String? {
+        if let p = card?.pos.uppercased(), !p.isEmpty { return p }
+        let me = Fmt.norm(row.player)
+        for team in lineups.compactMap({ $0 }) {
+            let listed = (team.offense + team.defense).first { p in ([p.name] + p.aliases).contains { Fmt.norm($0) == me } }
+            if let pos = listed?.pos.uppercased(), !pos.isEmpty { return pos }
+        }
+        return RefData.shared.position(of: row.player, sport: row.sport)
+    }
+
+    /// The player's props for this game, from the board's own list until the full set has loaded.
+    func props(orElse siblings: [Prop]) -> [Prop] {
+        family.isEmpty ? siblings : family
+    }
+
     // MARK: Loading
 
-    /// Switches to another stat for the same player and game.
-    func show(_ p: Prop, side newSide: Side) {
+    /// Switches to another stat, or another line of the same stat, for the same player and game.
+    /// A change of line keeps the game filters: the games are the same, only the bar to clear moves.
+    func show(_ p: Prop, side newSide: Side, keepFilters: Bool = false) {
         guard p.id != row.id else { return }
         row = p
         side = newSide
         data = DetailData(); history = []; opp = OppStatResponse(); card = nil; zones = nil
         loaded = false
-        clearFilters()
+        triedNames = []   // the proper name carries over: same player, another stat
+        if !keepFilters { clearFilters() }
+        selected = nil
         Task { await load() }
     }
 
@@ -81,22 +145,44 @@ final class DetailModel: ObservableObject {
         opp = o ?? OppStatResponse()
         loaded = true
 
-        // Slower extras: each card fills in when its data arrives.
+        // Slower extras: each card fills in when its data arrives. Several of them also teach the
+        // app the player's proper spelling, so each one gives the missing history another try.
+        Task { [weak self] in await self?.fillHistory(p, mine) }
+        // Every stat and line the board has for this player in this game. The board's own list can be
+        // short of them (one stat picked, main lines only, or more props than it loads at once).
+        if family.isEmpty, !p.game.isEmpty {
+            Task { [weak self] in
+                guard let r = try? await API.shared.props([("search", p.player), ("sport", p.sport), ("game", p.game),
+                                                           ("side", "both"), ("limit", "500")]) else { return }
+                guard let self, self.family.isEmpty, self.row.player == p.player else { return }
+                var seen = Set<String>()
+                self.family = r.rows.filter { $0.player == p.player && $0.game == p.game && seen.insert($0.id).inserted }
+            }
+        }
         Task { await RefData.shared.ensureInjuries(p.sport) }
-        Task { await RefData.shared.ensureDvP(p.sport) }
+        Task { await RefData.shared.ensureTeams(p.sport) }
+        Task { [weak self] in
+            await RefData.shared.ensureDvP(p.sport)
+            await self?.fillHistory(p, mine)
+        }
         if lineups.isEmpty, let teams = DetailModel.lineupKey(p) {
             Task { [weak self] in
                 let l = try? await API.shared.lineup(sport: p.sport, teams: teams)
                 guard let self, mine == self.token else { return }
                 self.lineups = l ?? []
+                await self.fillHistory(p, mine)
             }
         }
         if isBasketball {
             Task { [weak self] in
                 guard var c = try? await API.shared.nbaCard(p) else { return }
                 guard let self, mine == self.token else { return }
+                // the team list includes the player himself, under the stats feed's spelling
+                let own = c.mates.first { Fmt.norm($0.player) == Fmt.norm(p.player) }?.player
                 c.mates = c.mates.filter { Fmt.norm($0.player) != Fmt.norm(p.player) }
                 self.card = c
+                if let own, own != p.player { self.properName = own }
+                await self.fillHistory(p, mine)
             }
         }
         if p.sport == "NBA" {
@@ -106,6 +192,34 @@ final class DetailModel: ObservableObject {
                 guard let self, mine == self.token else { return }
                 self.zones = z
             }
+        }
+    }
+
+    /// The board takes its names from the sportsbook feed, which flattens capitals ("Donte
+    /// Divincenzo", "Connor Mcdavid"). The backend keeps last season under the stats feed's spelling
+    /// ("Donte DiVincenzo"), so a lookup by the board name comes back with no last season. When
+    /// that happens, ask again under every other spelling of the same name the app knows.
+    /// Head-to-head history can't be recovered this way: the backend only works out the opponent
+    /// for the board's spelling.
+    private func fillHistory(_ p: Prop, _ mine: Int) async {
+        guard mine == token, loaded, data.prev.isEmpty || data.h2h.isEmpty else { return }
+        let key = Fmt.norm(p.player)
+        var candidates = [Fmt.playerName(p.player)]
+        if let n = properName { candidates.append(n) }
+        if let n = RefData.shared.properName(of: p.player, sport: p.sport) { candidates.append(n) }
+        for team in lineups.compactMap({ $0 }) {
+            candidates += (team.offense + team.defense).map(\.name)
+        }
+        for name in candidates where name != p.player && Fmt.norm(name) == key && !triedNames.contains(name) {
+            triedNames.insert(name)
+            guard let alt = try? await API.shared.detail(player: name, sport: p.sport, stat: p.stat, game: p.game),
+                  mine == token else { continue }
+            var merged = data
+            if merged.prev.isEmpty { merged.prev = alt.prev }
+            if merged.h2h.isEmpty { merged.h2h = alt.h2h }
+            if alt.games.count > merged.games.count { merged.games = alt.games }
+            data = merged
+            if properName == nil, !alt.prev.isEmpty || !alt.games.isEmpty { properName = name }
         }
     }
 
@@ -127,6 +241,14 @@ final class DetailModel: ObservableObject {
     func clearFilters() {
         homeAway = ""; b2bOnly = false; minMinutes = ""; dvpTier = ""; without = ""
     }
+
+    /// How many game filters are switched on.
+    var filterCount: Int {
+        [!homeAway.isEmpty, b2bOnly, Double(minMinutes) != nil, !dvpTier.isEmpty, !without.isEmpty].filter { $0 }.count
+    }
+
+    /// Game filters need a game log that says where and against whom each game was played.
+    var canFilter: Bool { loaded && data.games.contains { !$0.meta.isEmpty } }
 
     /// Teammates with enough games to make a with/without split meaningful.
     var mateOptions: [Mate] { (card?.mates ?? []).filter { $0.games.count >= 10 } }

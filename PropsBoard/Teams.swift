@@ -82,6 +82,20 @@ enum Teams {
         "blazers": "POR", "kings": "SAC", "spurs": "SA", "raptors": "TOR", "jazz": "UTAH", "wizards": "WSH",
     ]
 
+    /// Defence-table key -> nickname, as it is written out ("GS" -> "Warriors", "POR" -> "Trail Blazers").
+    private static let nbaNames: [String: String] = {
+        var out: [String: String] = [:]
+        for (nick, key) in nbaNick { out[key] = nick == "blazers" ? "Trail Blazers" : nick.prefix(1).uppercased() + nick.dropFirst() }
+        return out
+    }()
+
+    /// A team's nickname where the app knows it, else its abbreviation.
+    static func nickname(_ key: String?, sport: String) -> String {
+        let k = key ?? ""
+        if sport == "NBA", let name = nbaNames[k] ?? nbaNames[dataKey(k)] { return name }
+        return display(k, sport: sport)
+    }
+
     private static let espnAb = ["GSW": "GS", "NOP": "NO", "NYK": "NY", "SAS": "SA", "UTA": "UTAH", "WAS": "WSH"]
     private static let displayAb = ["GS": "GSW", "NO": "NOP", "NY": "NYK", "SA": "SAS", "UTAH": "UTA", "WSH": "WAS"]
 

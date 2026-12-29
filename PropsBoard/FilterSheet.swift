@@ -18,17 +18,17 @@ struct FilterSheet: View {
                 oddsSection
                 savedSection
                 Section {
-                    Button("Reset filters", role: .destructive) { board.resetFilters() }
+                    Button("Reset Filters", role: .destructive) { board.resetFilters() }
                 }
             }
             .navigationTitle("Filters")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Show props") { dismiss() }
+                    Button("Show Props") { dismiss() }
                 }
             }
-            .alert("Name this set of filters", isPresented: $askName) {
+            .alert("Name This Filter Set", isPresented: $askName) {
                 TextField("Name", text: $newName)
                 Button("Save") {
                     Task { saveError = await board.savePreset(newName) }
@@ -57,12 +57,13 @@ struct FilterSheet: View {
                 Text("Over").tag("over")
                 Text("Under").tag("under")
                 Text("Stronger").tag("both")
+                Text("Both").tag("ou")
             }
             .pickerStyle(.segmented)
         } header: {
             Text("Side")
         } footer: {
-            Text("Under shows the Under hit rate and Under odds. Stronger shows whichever side has hit more often in the window below.")
+            Text("Under shows the Under hit rate and Under odds. Stronger shows whichever side has hit more often in the window below. Both shows the Over and the Under for every prop.")
         }
     }
 
@@ -75,10 +76,10 @@ struct FilterSheet: View {
                     }
                 }
                 .pickerStyle(.segmented)
-                numberRow("At least %", $board.filters.windowMin, "no limit")
-                numberRow("At most %", $board.filters.windowMax, "no limit")
+                numberRow("At Least %", $board.filters.windowMin, "no limit")
+                numberRow("At Most %", $board.filters.windowMax, "no limit")
             } header: {
-                Text("Hit rate")
+                Text("Hit Rate")
             } footer: {
                 Text("Applies to the side shown. The upper limit is applied to the props already loaded.")
             }
@@ -88,7 +89,7 @@ struct FilterSheet: View {
                 numberRow("L20 %", $board.filters.minL20, "any")
                 numberRow("Season %", $board.filters.minSeason, "any")
             } header: {
-                Text("Minimum Over hit rate")
+                Text("Minimum Over Hit Rate")
             }
         }
     }
@@ -114,11 +115,10 @@ struct FilterSheet: View {
                 }
             }
             Picker("Lines", selection: $board.filters.lines) {
-                Text("All lines").tag("")
-                Text("Main lines only").tag("main")
-                Text("Alternate lines only").tag("alt")
+                Text("All Lines").tag("")
+                Text("Main Lines Only").tag("main")
+                Text("Alternate Lines Only").tag("alt")
             }
-            Toggle("Watchlist only", isOn: $board.filters.watchOnly)
         }
     }
 
@@ -136,8 +136,8 @@ struct FilterSheet: View {
     private var oddsSection: some View {
         Group {
             Section {
-                numberRow("Min odds", $board.filters.oddsMin, "e.g. -200", signed: true)
-                numberRow("Max odds", $board.filters.oddsMax, "e.g. +150", signed: true)
+                numberRow("Min Odds", $board.filters.oddsMin, "e.g. -200", signed: true)
+                numberRow("Max Odds", $board.filters.oddsMax, "e.g. +150", signed: true)
             } header: {
                 Text("Odds")
             } footer: {
@@ -146,7 +146,7 @@ struct FilterSheet: View {
             Section {
                 numberRow("Minimum", $board.filters.formMin, "e.g. 1")
             } header: {
-                Text("Recent form")
+                Text("Recent Form")
             } footer: {
                 Text("How far the last-5 average sits past the line, in standard deviations of that player's own last 10. Lines under 6 are skipped. The market often moves on this, so treat it as a shortlist.")
             }
@@ -155,8 +155,8 @@ struct FilterSheet: View {
 
     private var savedSection: some View {
         Section {
-            Picker("Saved set", selection: Binding(get: { board.presetName }, set: { board.applyPreset($0) })) {
-                Text("None selected").tag("")
+            Picker("Saved Set", selection: Binding(get: { board.presetName }, set: { board.applyPreset($0) })) {
+                Text("None Selected").tag("")
                 ForEach(board.presets) { p in Text(p.name).tag(p.name) }
             }
             if let p = board.presets.first(where: { $0.name == board.presetName }) {
@@ -167,7 +167,7 @@ struct FilterSheet: View {
                     Task { await board.deletePreset(p.name) }
                 }
             }
-            Button("Save these filters…") {
+            Button("Save These Filters…") {
                 newName = board.presetName
                 saveError = nil
                 askName = true
@@ -176,7 +176,7 @@ struct FilterSheet: View {
                 Text(saveError).font(.footnote).foregroundStyle(Theme.bad)
             }
         } header: {
-            Text("Saved filters")
+            Text("Saved Filters")
         } footer: {
             Text("Saved sets are stored with your account, so they also appear on the website.")
         }

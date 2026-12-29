@@ -148,8 +148,9 @@ struct FilterState: Equatable {
     var window = "l10"
     var windowMin = ""
     var windowMax = ""
-    /// over, under or both (both = whichever side is stronger for each prop)
+    /// over, under, both (whichever side is stronger for each prop) or ou (the Over and the Under shown together)
     var sideMode = "over"
+    var showsBothSides: Bool { sideMode == "ou" }
     var oddsMin = ""
     var oddsMax = ""
     var formMin = ""
@@ -180,7 +181,7 @@ struct FilterState: Equatable {
         switch sideMode {
         case "under":
             return .under
-        case "both":
+        case "both", "ou":
             if let u = p.und[window], let h = p.hit[window], u > h { return .under }
             return .over
         default:
@@ -224,9 +225,9 @@ struct FilterState: Equatable {
             q.append(("from", Fmt.iso(r.from)))
             q.append(("to", Fmt.iso(r.to)))
         }
-        q.append(("side", sideMode))
+        q.append(("side", sideMode == "ou" ? "both" : sideMode))
         if sideMode == "under" { add("minu_" + window, windowMin) }
-        if sideMode == "both" { add("either_" + window, windowMin) }
+        if sideMode == "both" || sideMode == "ou" { add("either_" + window, windowMin) }
         add("game", game)
         q.append(("sort", sort))
         q.append(("dir", dir))
@@ -293,7 +294,7 @@ struct FilterState: Equatable {
         n.team = s(f, "team"); n.pos = s(f, "pos"); n.lines = s(f, "alt")
         let win = s(fs, "win"), side = s(fs, "side")
         n.window = FilterState.windows.contains(win) ? win : "l10"
-        n.sideMode = ["over", "under", "both"].contains(side) ? side : "over"
+        n.sideMode = ["over", "under", "both", "ou"].contains(side) ? side : "over"
         n.windowMin = s(fs, "min"); n.windowMax = s(fs, "max")
         n.oddsMin = s(fs, "omin"); n.oddsMax = s(fs, "omax"); n.formMin = s(fs, "fmin")
         if let alt = fs["alt"] as? Bool, !alt, n.lines.isEmpty { n.lines = "main" }
@@ -315,6 +316,7 @@ struct FilterState: Equatable {
         if !probe.pos.isEmpty { out.append("Position \(probe.pos)") }
         if probe.sideMode == "under" { out.append("Under") }
         if probe.sideMode == "both" { out.append("Over or Under") }
+        if probe.sideMode == "ou" { out.append("Over and Under") }
         let w = windowLabels[probe.window] ?? probe.window
         if !probe.windowMin.isEmpty { out.append("\(w) ≥ \(probe.windowMin)%") }
         if !probe.windowMax.isEmpty { out.append("\(w) ≤ \(probe.windowMax)%") }
@@ -326,8 +328,8 @@ struct FilterState: Equatable {
         if !probe.oddsMin.isEmpty || !probe.oddsMax.isEmpty {
             out.append("Odds \(probe.oddsMin.isEmpty ? "any" : probe.oddsMin) to \(probe.oddsMax.isEmpty ? "any" : probe.oddsMax)")
         }
-        if probe.lines == "main" { out.append("Main lines only") }
-        if probe.lines == "alt" { out.append("Alternate lines only") }
+        if probe.lines == "main" { out.append("Main Lines Only") }
+        if probe.lines == "alt" { out.append("Alternate Lines Only") }
         out.append("Sorted by \(order.sort.replacingOccurrences(of: "hit_", with: "").uppercased())")
         return out
     }

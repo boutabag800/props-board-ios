@@ -48,14 +48,15 @@ struct PropRowView: View {
     let row: Prop
     let side: Side
     let watched: Bool
-    let inSlip: Bool
     let groupCount: Int
     let matchup: MatchupInfo?
     let logo: URL?
     let odds: OddsFormat
     var showGame = false
+    var bothSides = false
+    /// the stats feed's spelling of the name, when the app knows it
+    var displayName: String? = nil
     let onStar: () -> Void
-    let onSlip: () -> Void
 
     private var price: PriceInfo? { row.priceInfo(side) }
 
@@ -85,13 +86,13 @@ struct PropRowView: View {
                     .background(watched ? Theme.star : Theme.star.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel(watched ? "Remove from watchlist" : "Add to watchlist")
+            .accessibilityLabel(watched ? "Remove from My Picks" : "Add to My Picks")
 
             PlayerBadge(name: row.player, size: 34)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {
-                    Text(row.name)
+                    Text(displayName ?? row.name)
                         .font(.system(size: 16, weight: .semibold))
                         .foregroundStyle(Theme.text)
                         .lineLimit(1)
@@ -132,9 +133,11 @@ struct PropRowView: View {
 
     private var lineRow: some View {
         HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Text(side.letter)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(Theme.good)
+            if !bothSides {
+                Text(side.letter)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(Theme.good)
+            }
             Text(row.lineText)
                 .font(.system(size: 20, weight: .bold))
                 .monospacedDigit()
@@ -146,7 +149,7 @@ struct PropRowView: View {
                 .minimumScaleFactor(0.75)
             if !row.isMain { TagText(text: "ALT") }
             Spacer(minLength: 6)
-            if let p = price {
+            if !bothSides, let p = price {
                 HStack(spacing: 4) {
                     Text(Books.abbr(p.book)).foregroundStyle(Theme.mute)
                     Text(Odds.format(p.odds, odds)).fontWeight(.semibold).foregroundStyle(Theme.text)
@@ -167,13 +170,78 @@ struct PropRowView: View {
     }
 
     private var ratesRow: some View {
-        HStack(spacing: 4) {
-            rate("L5", "l5")
-            rate("L10", "l10")
-            rate("L20", "l20")
-            rate("SZN", "season")
-            rate("H2H", "h2h")
+        VStack(spacing: 5) {
+            if bothSides {
+                bothSidesGrid
+            } else {
+                HStack(spacing: 4) {
+                    rate("L5", "l5")
+                    rate("L10", "l10")
+                    rate("L20", "l20")
+                    rate("SZN", "season")
+                    rate("H2H", "h2h")
+                }
+            }
+            // a 100% built on one game looks the same as one built on ten, so say when it is thin
+            if !row.spark.isEmpty && row.spark.count < 5 {
+                Text(row.spark.count == 1 ? "Based on 1 game this season" : "Based on \(row.spark.count) games this season")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Theme.mid)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
         }
+    }
+
+    private static let rateWindows = ["l5", "l10", "l20", "season", "h2h"]
+
+    private var bothSidesGrid: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 4) {
+                Color.clear.frame(width: 14, height: 1)
+                ForEach([("L5", "l5"), ("L10", "l10"), ("L20", "l20"), ("SZN", "season"), ("H2H", "h2h")], id: \.1) { item in
+                    columnLabel(item.0).frame(maxWidth: .infinity)
+                }
+                columnLabel("PRICE").frame(width: 84, alignment: .trailing)
+            }
+            sideRow(.over)
+            sideRow(.under)
+        }
+    }
+
+    private func columnLabel(_ text: String) -> some View {
+        Text(text)
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(Theme.mute)
+    }
+
+    private func sideRow(_ s: Side) -> some View {
+        HStack(spacing: 4) {
+            Text(s.letter)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(s == side ? Theme.good : Theme.mute)
+                .frame(width: 14, alignment: .leading)
+            ForEach(PropRowView.rateWindows, id: \.self) { w in
+                HitPill(value: row.rate(w, side: s), compact: true)
+                    .frame(maxWidth: .infinity)
+            }
+            Group {
+                if let p = row.priceInfo(s) {
+                    // never shrunk: the Over and the Under price sit one above the other and must match in size
+                    Text("\(Books.abbr(p.book)) \(Odds.format(p.odds, odds))")
+                        .font(.system(size: 12, weight: .medium))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .fixedSize()
+                } else {
+                    Text("–")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.mute)
+                }
+            }
+            .frame(width: 84, alignment: .trailing)
+        }
+        .accessibilityElement(children: .combine)
     }
 
     private func rate(_ label: String, _ window: String) -> some View {
@@ -188,19 +256,17 @@ struct PropRowView: View {
 
     private var footer: some View {
         HStack(spacing: 0) {
-            mini("IP", ipText, sub: gapText, color: Theme.text)
-            mini("DVP", matchup.map { Fmt.ordinal($0.rank) } ?? "–", color: toneColor)
-            mini("GRADE", matchup?.grade(for: side) ?? "–", color: toneColor)
-            mini("EDGE", edgeText, color: edgeColor)
-            Button(action: onSlip) {
-                Image(systemName: inSlip ? "checkmark.circle.fill" : "plus.circle")
-                    .font(.system(size: 22))
-                    .foregroundStyle(price == nil ? Theme.mute.opacity(0.4) : Theme.accent)
-                    .frame(width: 44, height: 34)
+            if bothSides {
+                mini("IP", bothIPText, color: Theme.text)
+                mini("DVP", matchup.map { Fmt.ordinal($0.rank) } ?? "–", color: Theme.text)
+                mini("GRADE", bothGradeText, color: Theme.text)
+                mini("EDGE", row.edge(.over).map { Fmt.signed($0) } ?? "–", color: Theme.text)
+            } else {
+                mini("IP", ipText, sub: gapText, color: Theme.text)
+                mini("DVP", matchup.map { Fmt.ordinal($0.rank) } ?? "–", color: toneColor)
+                mini("GRADE", matchup?.grade(for: side) ?? "–", color: toneColor)
+                mini("EDGE", edgeText, color: edgeColor)
             }
-            .buttonStyle(.plain)
-            .disabled(price == nil)
-            .accessibilityLabel(inSlip ? "Remove from my picks" : "Add to my picks")
         }
         .padding(.top, 8)
         .overlay(alignment: .top) { Rectangle().fill(Theme.fill).frame(height: 1) }
@@ -225,6 +291,16 @@ struct PropRowView: View {
             }
         }
         .frame(maxWidth: .infinity)
+    }
+
+    private var bothIPText: String {
+        func pct(_ s: Side) -> String { row.priceInfo(s).map { "\(Int(($0.implied * 100).rounded()))%" } ?? "–" }
+        return "\(pct(.over)) · \(pct(.under))"
+    }
+
+    private var bothGradeText: String {
+        guard let m = matchup else { return "–" }
+        return "\(m.grade(for: .over)) · \(m.grade(for: .under))"
     }
 
     private var ipText: String { price.map { "\(Int(($0.implied * 100).rounded()))%" } ?? "–" }

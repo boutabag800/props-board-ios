@@ -161,7 +161,12 @@ final class API {
     // MARK: Detail
 
     func detail(_ p: Prop) async throws -> DetailData {
-        try await get("api/detail", [("player", p.player), ("sport", p.sport), ("stat", p.stat), ("game", p.game)])
+        try await detail(player: p.player, sport: p.sport, stat: p.stat, game: p.game)
+    }
+
+    /// The same lookup under another spelling of the player's name (see DetailModel.fillHistory).
+    func detail(player: String, sport: String, stat: String, game: String) async throws -> DetailData {
+        try await get("api/detail", [("player", player), ("sport", sport), ("stat", stat), ("game", game)])
     }
 
     func lineHistory(_ p: Prop) async throws -> [LinePoint] {
@@ -191,6 +196,12 @@ final class API {
         return r.dvp
     }
 
+    /// Team records and league rankings: the table behind the web board's Team info sheet.
+    func teamTable(_ key: String) async throws -> TeamTable? {
+        let r: DvPEnvelope<TeamTable> = try await get("api/dvp", [("sport", key + "team")])
+        return r.dvp
+    }
+
     func dvpVs(_ key: String) async throws -> VsTable? {
         let r: DvPEnvelope<VsTable> = try await get("api/dvp", [("sport", key + "vs")])
         return r.dvp
@@ -210,10 +221,8 @@ final class API {
 
     // MARK: Watchlist and presets
 
-    func watchlist() async throws -> [Prop] {
-        let r: WatchlistResponse = try await get("api/watchlist")
-        return r.items
-    }
+    /// The starred props that have not been settled yet, each with the side it was starred on.
+    func watchlist() async throws -> WatchlistResponse { try await get("api/watchlist") }
 
     func watchRecord() async throws -> RecordResponse { try await get("api/watchlist/record") }
 
@@ -224,6 +233,43 @@ final class API {
         ]
         body["line"] = p.line.map { $0 as Any } ?? NSNull()
         try await post("api/watchlist", body)
+    }
+
+    // MARK: Admin
+    // The same calls as the website's admin dashboard. The server refuses them for anyone but the admin.
+
+    func adminUsers() async throws -> [AdminUser] {
+        let r: AdminUsersResponse = try await get("api/admin/users")
+        return r.users
+    }
+
+    func adminRequests() async throws -> [SignupRequest] {
+        let r: SignupRequestsResponse = try await get("api/admin/requests")
+        return r.requests
+    }
+
+    /// Adds an account, or replaces the password of one that already exists.
+    func adminSaveUser(_ username: String, password: String) async throws {
+        try await post("api/admin/users", ["username": username, "password": password])
+    }
+
+    /// Sets a new password and signs that person out everywhere.
+    func adminResetPassword(_ username: String, password: String) async throws {
+        try await post("api/admin/users/reset", ["username": username, "password": password])
+    }
+
+    func adminRemoveUser(_ username: String) async throws {
+        try await post("api/admin/users/delete", ["username": username])
+    }
+
+    func adminAnswerRequest(_ username: String, approve: Bool) async throws {
+        try await post("api/admin/requests/" + (approve ? "approve" : "deny"), ["username": username])
+    }
+
+    /// Stars a prop known only by its saved fields. Used once, to carry over the old My Picks list.
+    func setWatch(game: String, player: String, stat: String, line: Double, gameTime: String, sport: String, team: String, side: Side) async throws {
+        try await post("api/watchlist", ["game": game, "player": player, "stat": stat, "game_time": gameTime, "sport": sport,
+                                         "team": team, "books": "", "side": side.rawValue, "on": true, "line": line])
     }
 
     func presets() async throws -> [Preset] {

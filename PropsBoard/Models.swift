@@ -521,6 +521,8 @@ struct LineupResponse: Decodable {
 struct PlayerZones: Decodable {
     /// Five zones (rim, paint, mid-range, corner 3, above-the-break 3): [made, attempted]
     let zones: [[Double]]
+    /// The player's name as this source spells it.
+    let name: String
     let usage: Double?
     let minutes: Double?
     let gamesPlayed: Double?
@@ -528,31 +530,129 @@ struct PlayerZones: Decodable {
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
         zones = (c.obj("z") as [[Num]]?)?.map { $0.map { $0.value ?? 0 } } ?? []
+        name = c.str("n") ?? ""
         usage = c.num("u")
         minutes = c.num("m")
         gamesPlayed = c.num("gp")
     }
+
+    var isComplete: Bool { zones.count == 5 && zones.allSatisfy { $0.count >= 2 } }
 }
 
 struct TeamZones: Decodable {
-    /// Five zones allowed by the defence: [made, attempted, pct, league rank]
+    /// Five zones allowed by the defence: [made, attempted, pct, league rank]. Rank 1 allows the highest percentage.
     let zones: [[Double]]
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
         zones = (c.obj("z") as [[Num]]?)?.map { $0.map { $0.value ?? 0 } } ?? []
     }
+
+    var isComplete: Bool { zones.count == 5 && zones.allSatisfy { $0.count >= 4 } }
+}
+
+/// The two places the board gets shot locations from.
+enum ZoneSource: String, CaseIterable, Identifiable {
+    case nba, espn
+    var id: String { rawValue }
+    var label: String { self == .nba ? "NBA.com Data" : "ESPN Shot Data" }
+}
+
+/// One source's view of a matchup: where the player shoots, and what the opponent allows there.
+struct ZoneSet {
+    let player: PlayerZones?
+    let defense: TeamZones?
 }
 
 struct ZonesResponse: Decodable {
-    let player: PlayerZones?
-    let defense: TeamZones?
+    let nba: ZoneSet
+    let espn: ZoneSet
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
-        // NBA.com data first; the ESPN shot data is the fallback
-        player = c.obj("pz") ?? c.obj("pz2")
-        defense = (c.obj("pz") as PlayerZones?) != nil ? c.obj("tdz") : c.obj("tdz2")
+        // a source with missing or malformed zones counts as not having the player
+        func read(_ player: String, _ defense: String) -> ZoneSet {
+            let p: PlayerZones? = c.obj(player), d: TeamZones? = c.obj(defense)
+            return ZoneSet(player: p.flatMap { $0.isComplete ? $0 : nil }, defense: d.flatMap { $0.isComplete ? $0 : nil })
+        }
+        nba = read("pz", "tdz")
+        espn = read("pz2", "tdz2")
     }
+
+    func set(_ source: ZoneSource) -> ZoneSet { source == .nba ? nba : espn }
+
+    /// NBA.com data first, ESPN's when NBA.com has nothing for the player: the web board's own default.
+    var defaultSource: ZoneSource? {
+        nba.player != nil ? .nba : espn.player != nil ? .espn : nil
+    }
+}
+
+// MARK: - Team records and rankings
+
+/// One team's season, as the Team breakdown sheet shows it.
+struct TeamStats: Decodable {
+    /// Per-game numbers on offence, and what opponents did against this team.
+    let offense: [String: Double]
+    let defense: [String: Double]
+    /// League rank of each number, 1 = best.
+    let offenseRank: [String: Int]
+    let defenseRank: [String: Int]
+    let pace: Double?
+    /// "1Q", "2Q", "1H", "3Q", "4Q", "2H" -> [won, lost, tied]
+    let periods: [String: [Int]]
+    /// Division name -> [won, lost] against its teams.
+    let byDivision: [String: [Int]]
+    /// "home" and "away" -> [won, lost]
+    let byVenue: [String: [Int]]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        func numbers(_ k: String) -> [String: Double] {
+            ((c.obj(k) as [String: Num]?) ?? [:]).compactMapValues(\.value)
+        }
+        func records(_ k: String) -> [String: [Int]] {
+            ((c.obj(k) as [String: [Num]]?) ?? [:]).mapValues { $0.map { Int($0.value ?? 0) } }
+        }
+        offense = numbers("off")
+        defense = numbers("def")
+        offenseRank = numbers("offr").mapValues { Int($0) }
+        defenseRank = numbers("defr").mapValues { Int($0) }
+        pace = c.num("pace")
+        periods = records("q")
+        byDivision = records("div")
+        byVenue = records("hv")
+    }
+}
+
+struct TeamTable: Decodable {
+    var games = 0
+    /// Keyed the same way as the defence tables ("GS", "NO", "UTAH").
+    var teams: [String: TeamStats] = [:]
+    /// Team -> its division. Empty for leagues that have none.
+    var divisionOf: [String: String] = [:]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        games = Int(c.num("games") ?? 0)
+        teams = c.obj("teams") ?? [:]
+        divisionOf = c.obj("divs") ?? [:]
+    }
+}
+
+/// Which side of the ball a team's numbers are read from.
+enum TeamSide: String, CaseIterable, Identifiable {
+    case offense, defense
+    var id: String { rawValue }
+    var label: String { self == .offense ? "Offense" : "Defense" }
+    var short: String { self == .offense ? "OFF" : "DEF" }
+}
+
+/// The two teams compared in the Team breakdown sheet. It opens on the prop's own team (offense)
+/// against tonight's opponent (defense), and either side can be changed.
+struct TeamPick: Equatable {
+    var a: String
+    var b: String
+    var sideA: TeamSide = .offense
+    var sideB: TeamSide = .defense
 }
 
 struct InjuryItem: Decodable, Hashable {
@@ -591,8 +691,13 @@ struct InjuryResponse: Decodable {
 
 struct WatchlistResponse: Decodable {
     let items: [Prop]
+    /// prop id -> the side it was starred on
+    let sides: [String: Side]
+
     init(from decoder: Decoder) throws {
-        items = try decoder.container(keyedBy: AnyKey.self).arr("items")
+        let picks: [RecordItem] = try decoder.container(keyedBy: AnyKey.self).arr("items")
+        items = picks.map(\.prop)
+        sides = Dictionary(picks.map { ($0.prop.id, $0.side) }, uniquingKeysWith: { first, _ in first })
     }
 }
 
@@ -669,6 +774,54 @@ struct LogosResponse: Decodable {
     let dvp: [String: [String: String]]
     init(from decoder: Decoder) throws {
         dvp = (try? decoder.container(keyedBy: AnyKey.self).decode([String: [String: String]].self, forKey: AnyKey("dvp"))) ?? [:]
+    }
+}
+
+// MARK: - Admin
+
+/// An account on the board, as the admin dashboard lists it.
+struct AdminUser: Decodable, Identifiable, Hashable {
+    let username: String
+    let created: Date?
+    let lastLogin: Date?
+    var id: String { username }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        username = c.str("username") ?? ""
+        created = Fmt.parseISO(c.str("created_at"))
+        lastLogin = Fmt.parseISO(c.str("last_login"))
+    }
+}
+
+struct AdminUsersResponse: Decodable {
+    let users: [AdminUser]
+    init(from decoder: Decoder) throws {
+        let all: [AdminUser] = try decoder.container(keyedBy: AnyKey.self).arr("users")
+        users = all.filter { !$0.username.isEmpty }
+    }
+}
+
+/// Someone who asked for an account on the website and is waiting for the admin's answer.
+struct SignupRequest: Decodable, Identifiable, Hashable {
+    let username: String
+    let note: String
+    let requested: Date?
+    var id: String { username }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        username = c.str("username") ?? ""
+        note = c.str("note") ?? ""
+        requested = Fmt.parseISO(c.str("created_at"))
+    }
+}
+
+struct SignupRequestsResponse: Decodable {
+    let requests: [SignupRequest]
+    init(from decoder: Decoder) throws {
+        let all: [SignupRequest] = try decoder.container(keyedBy: AnyKey.self).arr("requests")
+        requests = all.filter { !$0.username.isEmpty }
     }
 }
 

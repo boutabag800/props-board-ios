@@ -1,248 +1,276 @@
 import SwiftUI
 
+// MARK: - The prop card
+// Laid out in two parts. The top part stays put: who the player is, the bar that picks which games
+// are counted (H2H, L5, L10, L20, this season, last season) and one tab for each of the player's
+// props. Everything under it scrolls: the numbers and chart for the chosen prop, then one card per
+// topic.
+
 struct DetailView: View {
     @StateObject private var m: DetailModel
     @EnvironmentObject private var board: BoardModel
     @EnvironmentObject private var ref: RefData
-    @EnvironmentObject private var slip: SlipStore
     @EnvironmentObject private var prefs: Prefs
     let siblings: [Prop]
+    @State private var showTeamInfo = false
+    @State private var showFilters = false
 
     init(row: Prop, side: Side, siblings: [Prop]) {
         _m = StateObject(wrappedValue: DetailModel(row: row, side: side))
         self.siblings = siblings
     }
 
-    /// One tab per stat this player has on the board for the same game.
+    /// Team Breakdown is offered when it has something to show: team records and rankings, a projected
+    /// lineup, or an injury report.
+    private var hasTeamInfo: Bool {
+        m.teamCompare(ref.teamTable(m.row.sport)) != nil || m.lineups.contains { $0 != nil } || !ref.injuries(for: m.row).isEmpty
+    }
+
+    /// One tab per stat this player has on the board for the same game, most-used props first.
     private var statTabs: [Prop] {
         var seen = Set<String>()
-        return siblings.filter { seen.insert($0.stat).inserted }
+        let all = m.props(orElse: siblings)
+        let unique = (all.contains { $0.stat == m.row.stat } ? all : [m.row] + all).filter { seen.insert($0.stat).inserted }
+        return unique.sorted { a, b in
+            let ra = Fmt.statRank(a.stat), rb = Fmt.statRank(b.stat)
+            return ra != rb ? ra < rb : Fmt.prettyStat(a.stat) < Fmt.prettyStat(b.stat)
+        }
     }
 
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                if statTabs.count > 1 { siblingTabs }
-                hero
-                tiles
-                ChartCard(m: m)
-                GameFiltersCard(m: m)
-                BooksCard(m: m)
+                StatisticsCard(m: m, siblings: siblings)
                 FormCard(m: m)
+                ShotChartCard(m: m)
+                MatchupInsightsCard(m: m)
+                BooksCard(m: m)
                 MatchupCard(m: m)
+                DefenseToolCard(m: m)
                 OppStatCard(m: m)
                 LineMoveCard(m: m)
-                ZonesCard(m: m)
                 TrendsCard(m: m)
                 PlayedCard(m: m)
                 TeammatesCard(m: m)
                 RosterInsightsCard(m: m)
-                InjuryCard(m: m)
-                LineupCard(m: m)
             }
             .padding(.horizontal, 14)
+            .padding(.top, 12)
             .padding(.bottom, 30)
         }
+        .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(Theme.bg.ignoresSafeArea())
-        .navigationTitle(m.row.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button {
-                    slip.toggle(m.row, side: m.side)
-                } label: {
-                    Image(systemName: slip.contains(m.row, side: m.side) ? "checkmark.circle.fill" : "plus.circle")
+                // records, projected lineup, injuries and rankings live behind this button
+                if hasTeamInfo {
+                    TeamInfoButton(plain: true) { showTeamInfo = true }
                 }
-                .disabled(!slip.canAdd(m.row, side: m.side))
-                .accessibilityLabel(slip.contains(m.row, side: m.side) ? "Remove from my picks" : "Add to my picks")
+                // a star is a pick, saved on the side this screen is showing
                 Button {
-                    Task { await board.toggleWatch(m.row) }
+                    Task { await board.toggleWatch(m.row, side: m.side) }
                 } label: {
                     Image(systemName: board.isWatched(m.row) ? "star.fill" : "star")
                 }
                 .tint(Theme.star)
-                .accessibilityLabel(board.isWatched(m.row) ? "Remove from watchlist" : "Add to watchlist")
+                .accessibilityLabel(board.isWatched(m.row) ? "Remove from My Picks" : "Add to My Picks")
             }
         }
         .task { await m.load() }
+        .sheet(isPresented: $showTeamInfo) { TeamInfoSheet(m: m) }
+        .sheet(isPresented: $showFilters) { GameFiltersSheet(m: m) }
     }
 
-    private var siblingTabs: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                ForEach(statTabs) { p in
-                    ChipButton(title: Fmt.prettyStat(p.stat), selected: p.stat == m.row.stat, small: true) {
-                        let exact = siblings.first { $0.stat == p.stat && $0.isMain } ?? p
-                        m.show(exact, side: board.filters.side(for: exact))
-                    }
-                }
-            }
-            .padding(.vertical, 4)
-        }
+    // MARK: The part that stays put
+
+    /// "NOP @ TOR · Dec 28, 8:30 PM CT"
+    private var gameLine: String {
+        let teams = [m.row.team, m.row.matchupText].filter { !$0.isEmpty }.joined(separator: " ")
+        return [teams, Fmt.gameTime(m.row.gameTime)].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    private var hero: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                PlayerBadge(name: m.row.player, size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(Fmt.prettyStat(m.row.stat))
-                        .font(.system(size: 24, weight: .semibold))
-                        .foregroundStyle(Theme.text)
-                    HStack(spacing: 4) {
-                        LogoView(url: ref.logo(for: m.row), size: 14)
-                        Text([m.row.team, m.row.game].filter { !$0.isEmpty }.joined(separator: " · "))
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.mute)
-                            .lineLimit(2)
-                    }
-                }
-                Spacer(minLength: 0)
-            }
-            if let when = m.row.gameTime {
-                Text(Fmt.gameTime(when)).font(.system(size: 12)).foregroundStyle(Theme.mute)
-            }
-            if let g = board.groupPicks[m.row.groupKey], g.n > 0 {
-                Text("Starred by \(g.who.joined(separator: ", "))")
-                    .font(.system(size: 12))
-                    .foregroundStyle(Theme.mute)
-            }
-            Picker("Side", selection: $m.side) {
-                Text("Over \(m.row.lineText)").tag(Side.over)
-                Text("Under \(m.row.lineText)").tag(Side.under)
-            }
-            .pickerStyle(.segmented)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.top, 4)
-    }
-
-    private var tiles: some View {
-        HStack(spacing: 8) {
-            tile("LINE", m.row.lineText.isEmpty ? "–" : m.row.lineText)
-            tile("AVG", m.average.map { Fmt.f1($0) } ?? "–")
-            tile("MEDIAN", m.median.map { Fmt.num($0) } ?? "–")
-            tile("HIT RATE", Fmt.pct(m.pct))
-        }
-        .card(10)
-    }
-
-    private func tile(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 2) {
-            Text(label).font(.system(size: 10, weight: .medium)).foregroundStyle(Theme.mute)
-            Text(value).font(.system(size: 16, weight: .semibold)).monospacedDigit().foregroundStyle(Theme.text)
-        }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-// MARK: - Chart
-
-struct BarChart: View {
-    /// oldest to newest
-    let bars: [GameVal]
-    let line: Double
-    let side: Side
-    /// for showing opponents with the abbreviations used everywhere else ("GSW", not "GS")
-    let sport: String
-    @Binding var selected: Int?
-
-    private let height: CGFloat = 190
-    private var top: Double { max(line * 1.6, bars.map(\.value).max() ?? 1, 1) }
-    private var plot: CGFloat { height - 18 }
-    private var spacing: CGFloat { bars.count > 30 ? 1 : bars.count > 12 ? 2 : 4 }
-    private var showLabels: Bool { bars.count <= 12 && bars.contains { !$0.meta.isEmpty } }
-
-    private func wins(_ v: Double) -> Bool { side == .over ? v > line : v < line }
-
-    var body: some View {
-        VStack(spacing: 4) {
-            ZStack(alignment: .topLeading) {
-                HStack(alignment: .bottom, spacing: spacing) {
-                    ForEach(Array(bars.enumerated()), id: \.offset) { i, g in
-                        bar(i, g)
-                    }
-                }
-                .frame(height: height)
-                GeometryReader { geo in
-                    let y = height - CGFloat(line / top) * plot
-                    Path { p in
-                        p.move(to: CGPoint(x: 0, y: y))
-                        p.addLine(to: CGPoint(x: geo.size.width, y: y))
-                    }
-                    .stroke(Theme.rule, style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
-                    Text(Fmt.num(line))
-                        .font(.system(size: 11, weight: .bold))
-                        .foregroundStyle(Theme.rule)
-                        .padding(.horizontal, 3)
-                        .background(Theme.panel.opacity(0.85), in: RoundedRectangle(cornerRadius: 3))
-                        .position(x: 16, y: max(8, y - 10))
-                }
-                .frame(height: height)
-                .allowsHitTesting(false)
-            }
-            if showLabels {
-                HStack(alignment: .top, spacing: spacing) {
-                    ForEach(Array(bars.enumerated()), id: \.offset) { _, g in
-                        VStack(spacing: 0) {
-                            Text(g.date)
-                            Text(g.isAway ? "@" : "vs")
-                            Text(Teams.display(g.opp, sport: sport))
+    private var header: some View {
+        VStack(spacing: 8) {
+            VStack(spacing: 2) {
+                PlayerBadge(name: m.row.player, size: 50)
+                    .overlay(alignment: .bottomTrailing) {
+                        if let logo = ref.logo(for: m.row) {
+                            LogoView(url: logo, size: 20)
+                                .padding(2)
+                                .background(Theme.panel, in: Circle())
+                                .offset(x: 8, y: 3)
                         }
-                        .font(.system(size: 8))
+                    }
+                    .padding(.bottom, 3)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(m.displayName)
+                        .font(.system(size: 21, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .accessibilityAddTraits(.isHeader)
+                    if let pos = m.positionTag {
+                        Text(pos)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Theme.mute)
+                            .accessibilityLabel("Position \(pos)")
+                    }
+                }
+                Text("\(Fmt.initialName(m.displayName)) - \(Fmt.prettyStat(m.row.stat))")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Theme.mute)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                if !gameLine.isEmpty {
+                    Text(gameLine)
+                        .font(.system(size: 12))
                         .foregroundStyle(Theme.mute)
                         .lineLimit(1)
-                        .minimumScaleFactor(0.6)
-                        .frame(maxWidth: .infinity)
-                    }
+                        .minimumScaleFactor(0.8)
+                }
+                if let g = board.groupPicks[m.row.groupKey], g.n > 0 {
+                    Text("Starred by \(g.who.joined(separator: ", "))")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.mute)
+                        .lineLimit(1)
                 }
             }
-            Text("oldest ← games → newest")
-                .font(.system(size: 11))
-                .foregroundStyle(Theme.mute)
-        }
-    }
+            .padding(.horizontal, 14)
 
-    private func bar(_ i: Int, _ g: GameVal) -> some View {
-        let win = wins(g.value)
-        return VStack(spacing: 2) {
-            if bars.count <= 20 {
-                Text(Fmt.num(g.value))
-                    .font(.system(size: bars.count > 10 ? 9 : 12, weight: .semibold))
-                    .foregroundStyle(win ? Theme.good : Theme.bad)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.5)
+            WindowBar(m: m) { showFilters = true }
+                .padding(.horizontal, 14)
+
+            if statTabs.count > 1 {
+                UnderlineTabs(tabs: statTabs.map { TextTab(id: $0.stat, title: Fmt.shortStat($0.stat), spoken: Fmt.prettyStat($0.stat)) },
+                              selection: m.row.stat) { stat in
+                    // a stat opens on its regular line; the alternates are one tap away on the card
+                    let all = m.props(orElse: siblings)
+                    guard let exact = all.first(where: { $0.stat == stat && $0.isMain }) ?? all.first(where: { $0.stat == stat }) else { return }
+                    m.show(exact, side: board.filters.side(for: exact))
+                }
             }
-            RoundedRectangle(cornerRadius: bars.count > 30 ? 1 : 3)
-                .fill(win ? Theme.good : Theme.bad)
-                .frame(height: max(2, CGFloat(g.value / top) * plot))
+            Rectangle().fill(Theme.line.opacity(0.7)).frame(height: 1)
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-        .opacity(selected == nil || selected == i ? 1 : 0.35)
-        .contentShape(Rectangle())
-        .onTapGesture { selected = selected == i ? nil : i }
-        .accessibilityElement()
-        .accessibilityLabel("\(g.date) \(g.isAway ? "at" : "versus") \(Teams.display(g.opp, sport: sport)): \(Fmt.num(g.value)), \(win ? "hit" : "missed")")
+        .padding(.top, 2)
+        .background(Theme.bg.ignoresSafeArea(edges: .top))
     }
 }
 
-struct ChartCard: View {
+// MARK: - The bar that picks which games are counted
+
+struct WindowBar: View {
     @ObservedObject var m: DetailModel
+    let onFilters: () -> Void
+    @Namespace private var pill
+
+    var body: some View {
+        HStack(spacing: 8) {
+            HStack(spacing: 2) {
+                ForEach(DetailModel.windowKeys, id: \.self) { key in
+                    let on = m.window == key
+                    Button {
+                        withAnimation(.snappy(duration: 0.24)) { m.window = key }
+                    } label: {
+                        Text(m.shortLabel(key))
+                            .font(.system(size: 13, weight: .bold))
+                            .monospacedDigit()
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.8)
+                            .foregroundStyle(on ? Theme.onAccent : Theme.mute)
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                            .background {
+                                if on {
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                        .fill(Theme.accent)
+                                        .matchedGeometryEffect(id: "window", in: pill)
+                                }
+                            }
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel("\(m.label(key)) \(Fmt.pct(m.rate(for: key)))")
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(3)
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+            .sensoryFeedback(.selection, trigger: m.window)
+
+            if m.canFilter {
+                Button(action: onFilters) {
+                    Image(systemName: "slider.vertical.3")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(m.filtersActive ? Theme.onAccent : Theme.text)
+                        .frame(width: 44, height: 38)
+                        .background(m.filtersActive ? Theme.accent : Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
+                        .overlay(alignment: .topTrailing) {
+                            if m.filterCount > 0 {
+                                Text("\(m.filterCount)")
+                                    .font(.system(size: 10, weight: .bold))
+                                    .foregroundStyle(.white)
+                                    .frame(minWidth: 16, minHeight: 16)
+                                    .background(Theme.bad, in: Circle())
+                                    .offset(x: 5, y: -5)
+                            }
+                        }
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel(m.filterCount == 0 ? "Game Filters" : "Game Filters, \(m.filterCount) on")
+            }
+        }
+    }
+}
+
+// MARK: - Statistics
+
+/// The numbers for the chosen prop and games: the hit rate and average for the window that is
+/// selected, the hit rate of every other window, and the game-by-game chart.
+struct StatisticsCard: View {
+    @ObservedObject var m: DetailModel
+    let siblings: [Prop]
     @EnvironmentObject private var ref: RefData
+
+    /// Every line the board has for this stat and player, lowest first: the regular line and its alternates.
+    private var lines: [Prop] {
+        var seen = Set<String>()
+        let all = m.props(orElse: siblings)
+        return (all.contains { $0.id == m.row.id } ? all : [m.row] + all)
+            .filter { $0.stat == m.row.stat && $0.line != nil && seen.insert($0.lineText).inserted }
+            .sorted { ($0.line ?? 0) < ($1.line ?? 0) }
+    }
+
+    private func rateColor(_ v: Double?) -> Color {
+        guard let v else { return Theme.mute }
+        return v >= 70 ? Theme.good : v >= 50 ? Theme.mid : Theme.bad
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text(Fmt.pct(m.pct))
-                    .font(.system(size: 30, weight: .bold))
-                    .monospacedDigit()
-                    .foregroundStyle(Theme.text)
-                Text(summary)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Theme.mute)
-                    .lineLimit(2)
+            titleRow
+            linePicker
+            PillSegmented(options: [PillOption(value: Side.over, title: "Over \(m.row.lineText)"),
+                                    PillOption(value: Side.under, title: "Under \(m.row.lineText)")],
+                          selection: $m.side)
+            headline
+            otherWindows
+            if let thin = thinSampleNote {
+                Text(thin)
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.mid)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
-            windows
+            if m.filtersActive {
+                HStack {
+                    Text("Game filters on: \(m.baseGames.count) of \(m.data.games.count) games this season.")
+                        .font(.system(size: 12))
+                        .foregroundStyle(Theme.mute)
+                    Spacer(minLength: 8)
+                    Button("Clear All") { m.clearFilters() }.font(.system(size: 13, weight: .medium))
+                }
+            }
             if !m.loaded {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 120)
             } else if m.bars.isEmpty {
@@ -258,38 +286,124 @@ struct ChartCard: View {
         .card()
     }
 
-    private var summary: String {
-        let span = m.window == "Season" || m.window == "Prev" ? "\(m.label(m.window)) season" : m.window
-        var parts = ["\(m.hits) of \(m.sample.count)", "\(span) vs \(m.row.lineText)"]
-        if let md = m.median { parts.append("\(Fmt.num(md)) median") }
-        if let avg = m.average { parts.append("\(Fmt.f1(avg)) avg") }
-        return parts.joined(separator: " · ")
+    /// The stat, tagged when the line on screen is an alternate.
+    private var titleRow: some View {
+        HStack(alignment: .center, spacing: 8) {
+            Text(Fmt.prettyStat(m.row.stat))
+                .font(.system(size: 17, weight: .bold))
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+            if !m.row.isMain { TagText(text: "ALT LINE") }
+            Spacer(minLength: 0)
+        }
     }
 
-    private var windows: some View {
-        HStack(spacing: 4) {
-            ForEach(DetailModel.windowKeys, id: \.self) { key in
+    /// The line switcher: the regular line and every alternate the board has for this stat. The
+    /// hit rates, chart and prices follow whichever one is chosen.
+    @ViewBuilder
+    private var linePicker: some View {
+        let all = lines
+        if all.count > 1 {
+            HStack(spacing: 10) {
+                Text("Line").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.mute)
+                if all.count <= 4 {
+                    PillSegmented(options: all.map { PillOption(value: $0.id, title: lineName($0), spoken: lineSpoken($0)) },
+                                  selection: Binding(get: { m.row.id }, set: { id in
+                                      if let p = all.first(where: { $0.id == id }) { m.show(p, side: m.side, keepFilters: true) }
+                                  }),
+                                  compact: true)
+                } else {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(all) { p in
+                                ChipButton(title: lineName(p), selected: p.id == m.row.id, small: true) {
+                                    m.show(p, side: m.side, keepFilters: true)
+                                }
+                                .accessibilityLabel(lineSpoken(p))
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
+            }
+        }
+    }
+
+    /// "1.5 Main" for the regular line, the bare number for an alternate.
+    private func lineName(_ p: Prop) -> String { p.isMain ? "\(p.lineText) Main" : p.lineText }
+    private func lineSpoken(_ p: Prop) -> String { p.isMain ? "\(p.lineText), the main line" : "\(p.lineText), an alternate line" }
+
+    /// The window that is selected: its hit rate on the left, the average and median on the right.
+    private var headline: some View {
+        HStack(alignment: .lastTextBaseline, spacing: 8) {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("\(m.shortLabel(m.window)) Hit Rate")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.mute)
+                Text(Fmt.pct(m.pct))
+                    .font(.system(size: 30, weight: .bold))
+                    .monospacedDigit()
+                    .foregroundStyle(rateColor(m.pct))
+                    .contentTransition(.numericText())
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: 8)
+            HStack(spacing: 5) {
+                Text(m.average.map { Fmt.f1($0) } ?? "–").fontWeight(.bold).foregroundStyle(Theme.text)
+                Text("Avg").foregroundStyle(Theme.mute)
+                Text("·").foregroundStyle(Theme.mute)
+                Text(m.median.map { Fmt.num($0) } ?? "–").fontWeight(.bold).foregroundStyle(Theme.text)
+                Text("Med").foregroundStyle(Theme.mute)
+            }
+            .font(.system(size: 14))
+            .monospacedDigit()
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Average \(m.average.map { Fmt.f1($0) } ?? "none"), median \(m.median.map { Fmt.num($0) } ?? "none")")
+        }
+    }
+
+    /// Every other window with its hit rate. A tap switches to it.
+    private var otherWindows: some View {
+        let keys = DetailModel.windowKeys.filter { $0 != m.window }
+        return HStack(spacing: 0) {
+            ForEach(Array(keys.enumerated()), id: \.element) { i, key in
+                if i > 0 { Rectangle().fill(Theme.line.opacity(0.6)).frame(width: 1, height: 26) }
                 Button {
-                    m.window = key
+                    withAnimation(.snappy(duration: 0.24)) { m.window = key }
                 } label: {
                     VStack(spacing: 2) {
-                        Text(key == "Prev" ? "Last yr" : key)
+                        Text(m.shortLabel(key))
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Theme.mute)
                         Text(Fmt.pct(m.rate(for: key)))
-                            .font(.system(size: 14, weight: .semibold))
+                            .font(.system(size: 14, weight: .bold))
                             .monospacedDigit()
-                            .foregroundStyle(Theme.text)
+                            .foregroundStyle(rateColor(m.rate(for: key)))
                     }
-                    .frame(maxWidth: .infinity, minHeight: 44)
-                    .background(m.window == key ? Theme.fill : .clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(m.window == key ? Theme.accent : .clear, lineWidth: 1.5))
+                    .frame(maxWidth: .infinity)
+                    .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PressStyle())
                 .accessibilityLabel("\(m.label(key)) \(Fmt.pct(m.rate(for: key)))")
-                .accessibilityAddTraits(m.window == key ? .isSelected : [])
+                .accessibilityHint("Shows these games.")
             }
         }
+        .padding(.vertical, 8)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.line.opacity(0.6)).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(Theme.line.opacity(0.6)).frame(height: 1) }
+    }
+
+    /// With only a handful of games this season, every rate from L5 to the season is the same few
+    /// games. Say so, and point at last season when the app has it.
+    private var thinSampleNote: String? {
+        let n = m.data.games.count
+        guard m.loaded, n > 0, n < 5 else { return nil }
+        let season = m.shortLabel("Season")
+        var s = n == 1 ? "Only 1 game this season, so L5 through \(season) all come from that one game."
+                       : "Only \(n) games this season, so L5 through \(season) all come from those \(n) games."
+        if !m.data.prev.isEmpty { s += " Last season's \(m.data.prev.count) games are under \(m.shortLabel("Prev"))." }
+        return s
     }
 
     /// Details for the tapped bar: the game, the value, how it finished against the line, and
@@ -308,7 +422,7 @@ struct ChartCard: View {
                     Text(Teams.display(g.opp, sport: m.row.sport)).fontWeight(.semibold)
                 }
             } else {
-                Text(m.window == "Prev" ? "Last season" : "Game").fontWeight(.semibold)
+                Text(m.window == "Prev" ? "Last Season" : "Game").fontWeight(.semibold)
             }
             HStack {
                 Text(Fmt.prettyStat(m.row.stat)).foregroundStyle(Theme.mute)
@@ -322,7 +436,7 @@ struct ChartCard: View {
             }
             if let rank {
                 HStack {
-                    Text("Opponent rank").foregroundStyle(Theme.mute)
+                    Text("Opponent Rank").foregroundStyle(Theme.mute)
                     Spacer()
                     Text(Fmt.ordinal(rank.rank))
                         .fontWeight(.bold)
@@ -337,78 +451,263 @@ struct ChartCard: View {
     }
 }
 
+// MARK: - Chart
+
+/// The scale down the side of a bar chart.
+enum ChartScale {
+    /// Guide lines at round steps (1, 2, 5, 10 and so on), with the top one at or above `peak`.
+    static func make(peak: Double) -> (step: Double, top: Double) {
+        let p = max(peak, 1)
+        let step: Double
+        if p <= 1.5 {
+            step = 0.5
+        } else if p <= 6 {
+            step = 1
+        } else {
+            let raw = p / 6
+            let magnitude = pow(10, floor(log10(raw)))
+            let f = raw / magnitude
+            step = (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * magnitude
+        }
+        return (step, max((p / step).rounded(.up) * step, step))
+    }
+
+    /// 0, step, 2 x step … up to the top.
+    static func ticks(_ scale: (step: Double, top: Double)) -> [Double] {
+        Array(stride(from: 0, through: scale.top + scale.step / 2, by: scale.step))
+    }
+}
+
+struct BarChart: View {
+    /// oldest to newest
+    let bars: [GameVal]
+    let line: Double
+    let side: Side
+    /// for showing opponents with the abbreviations used everywhere else ("GSW", not "GS")
+    let sport: String
+    @Binding var selected: Int?
+
+    /// zero up to the top guide line
+    private let plot: CGFloat = 168
+    /// room over the tallest bar for its value
+    private let headroom: CGFloat = 18
+    /// the scale down the left side
+    private let gutter: CGFloat = 26
+
+    private var height: CGFloat { plot + headroom }
+    private var spacing: CGFloat { bars.count > 30 ? 1 : bars.count > 12 ? 2 : 4 }
+    /// One or two games shouldn't stretch into a wall of colour: a few bars keep a normal width.
+    private var barWidth: CGFloat { bars.count < 6 ? 56 : .infinity }
+    private var showLabels: Bool { bars.count <= 12 && bars.contains { !$0.meta.isEmpty } }
+    private var scale: (step: Double, top: Double) { ChartScale.make(peak: max(bars.map(\.value).max() ?? 0, line)) }
+
+    private func wins(_ v: Double) -> Bool { side == .over ? v > line : v < line }
+    private func y(_ value: Double, _ top: Double) -> CGFloat { height - CGFloat(value / top) * plot }
+
+    var body: some View {
+        let s = scale
+        let ticks = ChartScale.ticks(s)
+        let lineY = y(line, s.top)
+        VStack(spacing: 4) {
+            HStack(alignment: .top, spacing: 4) {
+                // the scale: one number per guide line, and the prop's own line marked on it
+                ZStack {
+                    ForEach(ticks, id: \.self) { t in
+                        if abs(y(t, s.top) - lineY) > 10 {
+                            Text(Fmt.num(t))
+                                .font(.system(size: 9))
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.mute)
+                                .position(x: gutter / 2, y: y(t, s.top))
+                        }
+                    }
+                    Text(Fmt.num(line))
+                        .font(.system(size: 10, weight: .bold))
+                        .monospacedDigit()
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .foregroundStyle(Theme.rule)
+                        .padding(.horizontal, 2)
+                        .frame(width: gutter)
+                        .position(x: gutter / 2, y: lineY)
+                }
+                .frame(width: gutter, height: height)
+                .accessibilityHidden(true)
+
+                ZStack(alignment: .bottom) {
+                    // guide lines, and a tint for where a game counts as a hit and where it misses
+                    Canvas { ctx, size in
+                        let w = size.width
+                        let over = CGRect(x: 0, y: headroom, width: w, height: max(lineY - headroom, 0))
+                        let under = CGRect(x: 0, y: lineY, width: w, height: max(size.height - lineY, 0))
+                        ctx.fill(Path(side == .over ? over : under), with: .color(Theme.good.opacity(0.08)))
+                        ctx.fill(Path(side == .over ? under : over), with: .color(Theme.bad.opacity(0.05)))
+                        for t in ticks {
+                            var p = Path()
+                            p.move(to: CGPoint(x: 0, y: y(t, s.top)))
+                            p.addLine(to: CGPoint(x: w, y: y(t, s.top)))
+                            ctx.stroke(p, with: .color(Theme.mute.opacity(t == 0 ? 0.5 : 0.3)),
+                                       style: StrokeStyle(lineWidth: 1, dash: t == 0 ? [] : [2, 3]))
+                        }
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+
+                    HStack(alignment: .bottom, spacing: spacing) {
+                        ForEach(Array(bars.enumerated()), id: \.offset) { i, g in
+                            bar(i, g, s.top)
+                        }
+                    }
+                    .frame(maxWidth: .infinity)
+                    .animation(.spring(duration: 0.4, bounce: 0.12), value: bars)
+
+                    // the prop's line
+                    Canvas { ctx, size in
+                        var p = Path()
+                        p.move(to: CGPoint(x: 0, y: lineY))
+                        p.addLine(to: CGPoint(x: size.width, y: lineY))
+                        ctx.stroke(p, with: .color(Theme.rule), style: StrokeStyle(lineWidth: 2, dash: [6, 5]))
+                    }
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+                .frame(height: height)
+            }
+            if showLabels {
+                HStack(alignment: .top, spacing: spacing) {
+                    ForEach(Array(bars.enumerated()), id: \.offset) { _, g in
+                        VStack(spacing: 0) {
+                            Text(g.date)
+                            Text(g.isAway ? "@" : "vs")
+                            Text(Teams.display(g.opp, sport: sport))
+                        }
+                        .font(.system(size: 8))
+                        .foregroundStyle(Theme.mute)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .frame(maxWidth: barWidth)
+                    }
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.leading, gutter + 4)
+            }
+            Text("oldest ← games → newest")
+                .font(.system(size: 11))
+                .foregroundStyle(Theme.mute)
+                .padding(.leading, gutter + 4)
+        }
+    }
+
+    private func bar(_ i: Int, _ g: GameVal, _ top: Double) -> some View {
+        let win = wins(g.value)
+        let radius: CGFloat = bars.count > 30 ? 1 : bars.count > 12 ? 3 : 5
+        return VStack(spacing: 2) {
+            if bars.count <= 20 {
+                Text(Fmt.num(g.value))
+                    .font(.system(size: bars.count > 10 ? 9 : 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(win ? Theme.good : Theme.bad)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.5)
+            }
+            UnevenRoundedRectangle(topLeadingRadius: radius, bottomLeadingRadius: 1, bottomTrailingRadius: 1, topTrailingRadius: radius, style: .continuous)
+                .fill(win ? Theme.good : Theme.bad)
+                .frame(height: max(2, CGFloat(g.value / top) * plot))
+        }
+        .frame(maxWidth: barWidth, maxHeight: .infinity, alignment: .bottom)
+        .opacity(selected == nil || selected == i ? 1 : 0.35)
+        .contentShape(Rectangle())
+        .onTapGesture { selected = selected == i ? nil : i }
+        .accessibilityElement()
+        .accessibilityLabel("\(g.date) \(g.isAway ? "at" : "versus") \(Teams.display(g.opp, sport: sport)): \(Fmt.num(g.value)), \(win ? "hit" : "missed")")
+    }
+}
+
 // MARK: - Game filters
+
+/// Opened from the button at the end of the window bar.
+struct GameFiltersSheet: View {
+    @ObservedObject var m: DetailModel
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        VStack(spacing: 0) {
+            SheetHeader(title: "Game Filters") { dismiss() }
+            ScrollView {
+                GameFiltersCard(m: m)
+                    .padding(.horizontal, 14)
+                    .padding(.bottom, 24)
+            }
+        }
+        .background(Theme.bg.ignoresSafeArea())
+        .presentationDetents([.medium, .large])
+        .presentationDragIndicator(.visible)
+    }
+}
 
 struct GameFiltersCard: View {
     @ObservedObject var m: DetailModel
     @EnvironmentObject private var ref: RefData
 
-    private var hasLog: Bool { m.data.games.contains { !$0.meta.isEmpty } }
     private var hasDvP: Bool { ref.dvp[m.row.sport.lowercased()] != nil && m.position != nil }
 
     var body: some View {
-        if m.loaded && hasLog {
-            VStack(alignment: .leading, spacing: 10) {
-                CardTitle(text: "Game filters")
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 8) {
-                        ChipButton(title: "Home", selected: m.homeAway == "Home", small: true) {
-                            m.homeAway = m.homeAway == "Home" ? "" : "Home"
+        VStack(alignment: .leading, spacing: 12) {
+            PillSegmented(options: [PillOption(value: "", title: "All Games"), PillOption(value: "Home", title: "Home"), PillOption(value: "Away", title: "Away")],
+                          selection: $m.homeAway)
+            if m.isBasketball && m.card != nil {
+                Toggle("Back-to-Back Only", isOn: $m.b2bOnly)
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.text)
+                    .tint(Theme.accent)
+                HStack {
+                    Text("Minimum Minutes").font(.system(size: 14)).foregroundStyle(Theme.text)
+                    Spacer()
+                    TextField(m.averageMinutes.map { "avg \($0)" } ?? "any", text: $m.minMinutes)
+                        .keyboardType(.numberPad)
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 90)
+                }
+                if hasDvP {
+                    HStack {
+                        Text("Opponent's Defense").font(.system(size: 14)).foregroundStyle(Theme.text)
+                        Spacer()
+                        Picker("Opponent's Defense", selection: $m.dvpTier) {
+                            Text("Any").tag("")
+                            Text("Weak (21st to 30th)").tag("W")
+                            Text("Average (11th to 20th)").tag("A")
+                            Text("Strong (1st to 10th)").tag("S")
                         }
-                        ChipButton(title: "Away", selected: m.homeAway == "Away", small: true) {
-                            m.homeAway = m.homeAway == "Away" ? "" : "Away"
-                        }
-                        if m.isBasketball && m.card != nil {
-                            ChipButton(title: "Back-to-back", selected: m.b2bOnly, small: true) { m.b2bOnly.toggle() }
-                        }
+                        .labelsHidden()
                     }
                 }
-                if m.isBasketball && m.card != nil {
+                if !m.mateOptions.isEmpty {
                     HStack {
-                        Text("Minutes at least").font(.system(size: 14)).foregroundStyle(Theme.text)
+                        Text("Without Teammate").font(.system(size: 14)).foregroundStyle(Theme.text)
                         Spacer()
-                        TextField(m.averageMinutes.map { "avg \($0)" } ?? "any", text: $m.minMinutes)
-                            .keyboardType(.numberPad)
-                            .multilineTextAlignment(.trailing)
-                            .frame(width: 90)
-                    }
-                    if hasDvP {
-                        HStack {
-                            Text("Opponent's defense").font(.system(size: 14)).foregroundStyle(Theme.text)
-                            Spacer()
-                            Picker("Opponent's defense", selection: $m.dvpTier) {
-                                Text("Any").tag("")
-                                Text("Weak (21st to 30th)").tag("W")
-                                Text("Average (11th to 20th)").tag("A")
-                                Text("Strong (1st to 10th)").tag("S")
-                            }
-                            .labelsHidden()
+                        Picker("Without Teammate", selection: $m.without) {
+                            Text("Anyone").tag("")
+                            ForEach(m.mateOptions) { mate in Text(mate.player).tag(mate.player) }
                         }
-                    }
-                    if !m.mateOptions.isEmpty {
-                        HStack {
-                            Text("Without teammate").font(.system(size: 14)).foregroundStyle(Theme.text)
-                            Spacer()
-                            Picker("Without teammate", selection: $m.without) {
-                                Text("Anyone").tag("")
-                                ForEach(m.mateOptions) { mate in Text(mate.player).tag(mate.player) }
-                            }
-                            .labelsHidden()
-                        }
-                    }
-                }
-                if m.filtersActive {
-                    HStack {
-                        Text("Showing \(m.baseGames.count) of \(m.data.games.count) games")
-                            .font(.system(size: 12))
-                            .foregroundStyle(Theme.mute)
-                        Spacer()
-                        Button("Clear all") { m.clearFilters() }.font(.system(size: 13, weight: .medium))
+                        .labelsHidden()
                     }
                 }
             }
-            .card()
+            HStack {
+                Text(m.filtersActive ? "Showing \(m.baseGames.count) of \(m.data.games.count) games this season." : "Showing all \(m.data.games.count) games this season.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.mute)
+                Spacer()
+                if m.filtersActive {
+                    Button("Clear All") { m.clearFilters() }.font(.system(size: 13, weight: .medium))
+                }
+            }
+            Text("Filters apply to L5, L10, L20 and this season. H2H and last season always show every game.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.mute)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .card()
     }
 }
 
@@ -416,7 +715,6 @@ struct GameFiltersCard: View {
 
 struct BooksCard: View {
     @ObservedObject var m: DetailModel
-    @EnvironmentObject private var slip: SlipStore
     @EnvironmentObject private var prefs: Prefs
 
     var body: some View {
@@ -428,33 +726,20 @@ struct BooksCard: View {
                     Spacer()
                     Text("OVER").frame(width: 64, alignment: .trailing)
                     Text("UNDER").frame(width: 64, alignment: .trailing)
-                    Color.clear.frame(width: 36, height: 1)
                 }
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(Theme.mute)
                 .padding(.top, 6)
                 ForEach(m.row.prices) { bp in
                     let isBest = best?.book == bp.book && (best?.count ?? 0) > 1
-                    let picked = slip.picks.contains { $0.id == SlipStore.id(m.row, m.side) && $0.book == bp.book }
                     HStack {
                         Text(Books.name(bp.book)).font(.system(size: 15, weight: .medium)).foregroundStyle(Theme.text)
                         if isBest { TagText(text: "BEST", color: Theme.ok) }
                         Spacer()
                         price(bp.over, strong: m.side == .over)
                         price(bp.under, strong: m.side == .under)
-                        Button {
-                            slip.toggle(m.row, side: m.side, book: bp.book)
-                        } label: {
-                            Image(systemName: picked ? "checkmark.circle.fill" : "plus.circle")
-                                .font(.system(size: 20))
-                                .frame(width: 36, height: 36)
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(bp.odds(m.side) == nil ? Theme.mute.opacity(0.4) : Theme.accent)
-                        .disabled(bp.odds(m.side) == nil)
-                        .accessibilityLabel(picked ? "Remove \(Books.name(bp.book)) pick" : "Add to my picks at \(Books.name(bp.book))")
                     }
-                    .padding(.vertical, 3)
+                    .padding(.vertical, 9)
                     .overlay(alignment: .top) { Rectangle().fill(Theme.fill).frame(height: 1) }
                 }
                 if let best, best.gap >= 0.02 {
@@ -484,16 +769,22 @@ struct FormCard: View {
     @ObservedObject var m: DetailModel
 
     var body: some View {
-        let recent = Array(m.data.games.prefix(10).map(\.value))
-        if recent.count >= 4, m.row.line != nil {
-            let hits = recent.filter { m.wins($0) }.count
+        // the same games as the headline hit rate: the window that is selected, after the game filters
+        let sample = m.sample.map(\.value)
+        let enough = m.window == "H2H" || m.window == "Prev" ? !sample.isEmpty : sample.count >= 4
+        if enough, m.row.line != nil {
+            let hits = sample.filter { m.wins($0) }.count
+            // The last-5 trend is left to the Recent Trends card when that card covers this stat, and it
+            // only means "the last 5 games" when no filter is hiding some of them.
+            let covered = m.card?.extra[m.row.stat] != nil
+            let recent = m.filtersActive || covered ? [] : Array(m.data.games.prefix(10).map(\.value))
             let a5 = Fmt.mean(Array(recent.prefix(5)))
             let rest = Array(recent.dropFirst(5))
             let before = Fmt.mean(rest)
             VStack(alignment: .leading, spacing: 8) {
                 CardTitle(text: "Form")
-                Text("\(Fmt.lastName(m.row.name)) has gone **\(m.side.label.lowercased()) \(m.row.lineText)** in **\(hits) of the last \(recent.count)** (\(Int((100 * Double(hits) / Double(recent.count)).rounded()))%).")
-                if !rest.isEmpty, abs(a5 - before) / (before == 0 ? 1 : abs(before)) >= 0.12 {
+                Text("\(Fmt.lastName(m.displayName)) has gone **\(m.side.label.lowercased()) \(m.row.lineText)** in **\(hits) of \(count(sample.count))**\(basis).")
+                if recent.count >= 6, abs(a5 - before) / (before == 0 ? 1 : abs(before)) >= 0.12 {
                     Text("Averaging **\(Fmt.f1(a5))** over the last 5, \(a5 > before ? "up" : "down") from **\(Fmt.f1(before))** before that.")
                 }
             }
@@ -501,5 +792,35 @@ struct FormCard: View {
             .foregroundStyle(Theme.text)
             .card()
         }
+    }
+
+    /// "the last 10" for the recent windows, a plain "32" for a whole season or a head-to-head record.
+    private func count(_ n: Int) -> String {
+        ["L5", "L10", "L20"].contains(m.window) ? "the last \(n)" : "\(n)"
+    }
+
+    /// What those games are, so the sentence says what the number is based on.
+    private var basis: String {
+        let games = m.sample.count == 1 ? "game" : "games"
+        let filtered = m.filtersActive ? " that match your filters" : ""
+        switch m.window {
+        case "H2H":
+            return " \(games) against \(opponent)"
+        case "Prev":
+            return " \(games) last season"
+        case "Season":
+            return " \(games) this season\(filtered)"
+        default:
+            return m.filtersActive ? " \(games)\(filtered)" : ""
+        }
+    }
+
+    /// "the Cavaliers", or the school's own name for college games.
+    private var opponent: String {
+        let p = m.row
+        if p.sport == "NCAAB" || p.sport == "WNCAAB" { return p.opponentName }
+        let nick = p.opp.trimmingCharacters(in: .whitespaces)
+        guard let initial = nick.first else { return "this opponent" }
+        return "the " + (nick.lowercased() == "blazers" ? "Trail Blazers" : initial.uppercased() + nick.dropFirst())
     }
 }

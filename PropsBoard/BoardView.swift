@@ -24,7 +24,7 @@ struct ChipButton: View {
             .background(selected ? Theme.accent : Theme.panel, in: Capsule())
             .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressStyle())
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 }
@@ -75,7 +75,6 @@ struct GameChip: View {
 struct BoardView: View {
     @EnvironmentObject private var board: BoardModel
     @EnvironmentObject private var ref: RefData
-    @EnvironmentObject private var slip: SlipStore
     @EnvironmentObject private var prefs: Prefs
     @State private var showFilters = false
 
@@ -92,7 +91,7 @@ struct BoardView: View {
                 .padding(.bottom, 24)
             }
             .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle("Props board")
+            .navigationTitle("Props Board")
             .searchable(text: $board.filters.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search players, teams, props")
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
@@ -181,7 +180,7 @@ struct BoardView: View {
     private var statTabs: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                ChipButton(title: "All props", selected: board.filters.stat.isEmpty, small: true) {
+                ChipButton(title: "All Props", selected: board.filters.stat.isEmpty, small: true) {
                     board.filters.stat = ""
                 }
                 ForEach(board.statTabs, id: \.self) { s in
@@ -200,7 +199,8 @@ struct BoardView: View {
     private var sideLabel: String {
         switch board.filters.sideMode {
         case "under": return "Under"
-        case "both": return "Stronger side"
+        case "both": return "Stronger Side"
+        case "ou": return "Both"
         default: return "Over"
         }
     }
@@ -231,14 +231,15 @@ struct BoardView: View {
                 Button {
                     board.dir = board.dir == "desc" ? "asc" : "desc"
                 } label: {
-                    pill(board.dir == "desc" ? "High to low" : "Low to high", board.dir == "desc" ? "arrow.down" : "arrow.up")
+                    pill(board.dir == "desc" ? "High to Low" : "Low to High", board.dir == "desc" ? "arrow.down" : "arrow.up")
                 }
                 .buttonStyle(.plain)
                 Menu {
                     Picker("Side", selection: $board.filters.sideMode) {
                         Text("Over").tag("over")
                         Text("Under").tag("under")
-                        Text("Stronger side").tag("both")
+                        Text("Stronger Side").tag("both")
+                        Text("Both").tag("ou")
                     }
                 } label: {
                     pill(sideLabel, "arrow.left.arrow.right")
@@ -254,7 +255,7 @@ struct BoardView: View {
                     .accessibilityIdentifier("board.status")
                 if board.filters.activeCount > 0 || !board.filters.game.isEmpty {
                     Spacer(minLength: 0)
-                    Button("Reset filters") { board.resetFilters() }
+                    Button("Reset Filters") { board.resetFilters() }
                         .font(.system(size: 12, weight: .medium))
                 }
             }
@@ -274,7 +275,7 @@ struct BoardView: View {
                     .foregroundStyle(Theme.mute)
                     .multilineTextAlignment(.center)
                 if board.errorText != nil {
-                    Button("Try again") { Task { await board.reload() } }
+                    Button("Try Again") { Task { await board.reload() } }
                 }
             }
             .padding(40)
@@ -284,14 +285,14 @@ struct BoardView: View {
                 NavigationLink(value: p) {
                     PropRowView(row: p, side: side,
                                 watched: board.watch.contains(p.id),
-                                inSlip: slip.contains(p, side: side),
                                 groupCount: board.groupPicks[p.groupKey]?.n ?? 0,
                                 matchup: ref.matchup(for: p),
                                 logo: ref.logo(for: p),
                                 odds: prefs.odds,
                                 showGame: board.filters.sport.isEmpty,
-                                onStar: { Task { await board.toggleWatch(p) } },
-                                onSlip: { slip.toggle(p, side: side) })
+                                bothSides: board.filters.showsBothSides,
+                                displayName: ref.properName(of: p.player, sport: p.sport),
+                                onStar: { Task { await board.toggleWatch(p, side: side) } })
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 14)
