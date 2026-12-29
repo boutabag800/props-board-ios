@@ -6,7 +6,7 @@ Native SwiftUI client for the Props board at `props-board.pages.dev`. It uses th
 
 | Tab | What it does |
 |---|---|
-| **Props** | The board: sport tabs, games strip (tap a game to filter), stat tabs, search, sort, and a filter sheet with every filter from the website (side: Over, Under, the stronger side, or both sides shown together; hit-rate window, minimums, day, book, team, position, main or alternate lines, line range, odds range, recent form, saved filter sets). |
+| **Props** | The board: sport tabs, games strip (tap a game to filter), stat tabs, search, sort, and a filter sheet with every filter from the website (side: Over, Under, the stronger side, or both sides shown together; hit-rate window, minimums, day, book, team, position, main or alternate lines, line range, odds range, recent form, saved filter sets). A line under the sort controls counts the props on screen ("500 of 963 props shown"); with none, the list's place says "0 Props Shown", why, and offers Reset Filters when filters are what emptied it. |
 | **Movers** | Shortlists worked out from one league's main lines: hot streaks, top performers, target defenses (NBA), best prices and players running hot. |
 | **My Picks** | The props you star. They are stored with your account, together with the side you starred, and are the same list the website calls its watchlist. The tab shows each pick's prices (tap a book to follow its price), what the picks come to as one parlay (odds, break-even chance, return for a stake), and how past picks turned out. |
 | **Dashboard** | The website's admin dashboard, shown only when the admin is logged in: add an account, approve or deny sign-up requests, reset or set a password, remove an account. |
@@ -88,7 +88,7 @@ xcrun simctl launch booted Mr.Tea.PropsBoard -props.serverURL http://localhost:8
 
 The mock's test account is an admin, with sample accounts and sign-up requests behind the Dashboard tab. Start it with `MOCK_ADMIN=0` to log in as an ordinary account instead (no Dashboard tab).
 
-Three test helpers: `GET /__expire` ends every session, to test the quiet re-login; `GET /__failwatch?n=1` makes the mock refuse the next star that is saved; and `GET /__short?n=1` cuts every game log to that many games, to test a player who has only just come back (`n=0` puts the full logs back).
+Four test helpers: `GET /__expire` ends every session, to test the quiet re-login; `GET /__failwatch?n=1` makes the mock refuse the next star that is saved; `GET /__short?n=1` cuts every game log to that many games, to test a player who has only just come back (`n=0` puts the full logs back); and `GET /__empty` takes every prop off the board, to test an empty list (`/__empty?on=0` puts them back).
 
 The mock can also serve the website's own page, to preview website changes against the same made-up data: start it with `SITE_DIR=/path/to/the/site/folder` and open `http://localhost:8787/__login`, which signs the browser in as the test account and goes to the board.
 

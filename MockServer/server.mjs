@@ -192,6 +192,7 @@ const sessions = new Map();     // token -> username
 const watch = new Map();        // wkey -> posted item
 let failWatch = 0;              // test helper: how many of the next watchlist saves to refuse (see /__failwatch)
 let shortSeason = 0;            // test helper: when set, every game log is cut to this many games (see /__short)
+let emptyBoard = false;         // test helper: when on, the board has no props at all (see /__empty)
 let presets = [];
 const RECORD_SAMPLES = (() => {
   const src = ROWS.filter(r => r.is_main && r.sport === 'NBA').slice(0, 4), results = ['hit', 'miss', 'push', 'dnp'];
@@ -496,6 +497,10 @@ const server = http.createServer(async (req, res) => {
     shortSeason = Math.max(0, Math.floor(Number(q.get('n')) || 0));
     return send(res, 200, { ok: true, note: shortSeason ? `every game log is cut to ${shortSeason} game(s) (test helper)` : 'game logs are back to full length (test helper)' });
   }
+  if (route === '/__empty') {
+    emptyBoard = q.get('on') !== '0';
+    return send(res, 200, { ok: true, note: emptyBoard ? 'the board has no props (test helper)' : 'the board is back (test helper)' });
+  }
   if (SITE_DIR && req.method === 'GET' && !route.startsWith('/api/')) {
     const name = route === '/' ? 'index.html' : route.slice(1);
     if (/^[\w.-]+$/.test(name) && name !== 'sw.js' && !name.startsWith('_')) {
@@ -520,7 +525,7 @@ const server = http.createServer(async (req, res) => {
       for (const s of sports) by[s] = [...new Set(ROWS.filter(r => r.sport === s).map(r => r.stat))].sort();
       return send(res, 200, { sports, books: [...BOOKS].sort(), stats: [...new Set(ROWS.map(r => r.stat))].sort(), teams: [...new Set(ROWS.map(r => r.team))].sort(), stats_by_sport: by, game_times: [...new Set(SCHEDULE.map(g => g.t))].sort(), last_updated: UPDATED });
     }
-    case '/api/props': return send(res, 200, propsQuery(q));
+    case '/api/props': return send(res, 200, emptyBoard ? { rows: [], total: 0 } : propsQuery(q));
     case '/api/games': return send(res, 200, { games: SCHEDULE.filter(g => g.sport === q.get('sport')).flatMap(g => [g.away, g.home].map(t => ({ game: g.game, game_time: g.t, team: t }))) });
     case '/api/detail': return send(res, 200, detail(q));
     case '/api/linehistory': return send(res, 200, lineHistory(q));

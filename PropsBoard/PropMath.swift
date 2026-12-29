@@ -169,6 +169,20 @@ struct FilterState: Equatable {
         return n
     }
 
+    /// True when a filter, a prop tab or a picked game is cutting the list down. The sport tab is
+    /// left out because a reset keeps it, and the side on show because it changes which rate is
+    /// shown, not which props are listed.
+    var narrowsBesidesSearch: Bool {
+        watchOnly || !game.isEmpty || !stat.isEmpty
+            || [day, book, team, pos, lines, minLine, maxLine, minL5, minL10, minL20, minSeason, windowMin, windowMax, oddsMin, oddsMax, formMin]
+                .contains { !$0.isEmpty }
+    }
+
+    /// The same, counting what is typed in the search box.
+    var narrows: Bool {
+        narrowsBesidesSearch || !search.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
     /// Clears everything except the sport tab.
     mutating func reset() {
         let keep = sport

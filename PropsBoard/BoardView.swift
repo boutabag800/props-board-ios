@@ -249,14 +249,22 @@ struct BoardView: View {
             }
             HStack(spacing: 6) {
                 if board.loading { ProgressView().controlSize(.mini) }
-                Text(board.statusText)
-                    .font(.system(size: 12))
-                    .foregroundStyle(board.errorText == nil ? Theme.mute : Theme.bad)
-                    .accessibilityIdentifier("board.status")
-                if board.filters.activeCount > 0 || !board.filters.game.isEmpty {
-                    Spacer(minLength: 0)
-                    Button("Reset Filters") { board.resetFilters() }
-                        .font(.system(size: 12, weight: .medium))
+                if let note = board.statusNote {
+                    Text(note)
+                        .font(.system(size: 12))
+                        .foregroundStyle(board.errorText == nil ? Theme.mute : Theme.bad)
+                        .accessibilityIdentifier("board.status")
+                } else if !board.rows.isEmpty {
+                    // how many props are on screen; with none, the message in the list's place says so
+                    (Text("\(board.shownCount)").font(.system(size: 13, weight: .bold)).foregroundStyle(Theme.text)
+                        + Text(" \(board.countTail)").font(.system(size: 13)).foregroundStyle(Theme.mute))
+                        .monospacedDigit()
+                        .accessibilityIdentifier("board.status")
+                    if board.filters.activeCount > 0 || !board.filters.game.isEmpty {
+                        Spacer(minLength: 0)
+                        Button("Reset Filters") { board.resetFilters() }
+                            .font(.system(size: 12, weight: .medium))
+                    }
                 }
             }
         }
@@ -268,17 +276,45 @@ struct BoardView: View {
     @ViewBuilder
     private var content: some View {
         if board.rows.isEmpty && !board.loading {
-            VStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 26)).foregroundStyle(Theme.mute)
-                Text(board.errorText ?? "No props match. Try another day, sport or filter.")
-                    .font(.system(size: 14))
-                    .foregroundStyle(Theme.mute)
-                    .multilineTextAlignment(.center)
-                if board.errorText != nil {
+            if let error = board.errorText {
+                VStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 26)).foregroundStyle(Theme.mute)
+                    Text(error)
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.mute)
+                        .multilineTextAlignment(.center)
                     Button("Try Again") { Task { await board.reload() } }
                 }
+                .padding(40)
+            } else {
+                // nothing to list: say so, say why, and offer the way back when filters emptied it
+                VStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass").font(.system(size: 26)).foregroundStyle(Theme.mute)
+                    Text("0 Props Shown")
+                        .font(.system(size: 18, weight: .bold))
+                        .foregroundStyle(Theme.text)
+                        .accessibilityIdentifier("board.empty.title")
+                    Text(board.emptyReason)
+                        .font(.system(size: 14))
+                        .foregroundStyle(Theme.mute)
+                        .multilineTextAlignment(.center)
+                    if board.canReset {
+                        Button { board.resetFilters() } label: {
+                            Text("Reset Filters")
+                                .font(.system(size: 15, weight: .semibold))
+                                .padding(.horizontal, 22)
+                                .frame(minHeight: 42)
+                                .foregroundStyle(Theme.onAccent)
+                                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        }
+                        .buttonStyle(PressStyle())
+                        .padding(.top, 6)
+                        .accessibilityIdentifier("board.empty.reset")
+                    }
+                }
+                .padding(40)
+                .frame(maxWidth: .infinity)
             }
-            .padding(40)
         } else {
             ForEach(board.rows) { p in
                 let side = board.filters.side(for: p)

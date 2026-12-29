@@ -32,7 +32,6 @@ final class BoardModel: ObservableObject {
     }
     @Published private(set) var rows: [Prop] = []
     @Published private(set) var total = 0
-    @Published private(set) var fetched = 0
     @Published private(set) var loading = false
     @Published private(set) var errorText: String?
     @Published private(set) var games: [GameCard] = []
@@ -62,13 +61,38 @@ final class BoardModel: ObservableObject {
 
     var sortLabel: String { BoardModel.sortOptions.first { $0.key == sort }?.label ?? "Sort" }
 
-    var statusText: String {
-        if let e = errorText { return e }
+    /// What the status line says when it isn't the count: that the first load is under way, or an
+    /// error from a refresh. An error with nothing listed is shown in the list's place instead.
+    var statusNote: String? {
+        if let e = errorText { return rows.isEmpty ? nil : e }
         if loading && rows.isEmpty { return "Loading…" }
-        var s = "\(fetched) of \(total) props"
-        if rows.count != fetched { s += " · \(rows.count) after filters" }
-        return s
+        return nil
     }
+
+    /// How many props are on screen.
+    var shownCount: Int { rows.count }
+
+    /// The words after that number: "of 963 props shown". The total is what the board has for the
+    /// sport and the filters the server applies, so it can be more than what is on screen: the
+    /// app loads 500 at most, and a few filters (see `FilterState.passes`) are applied here.
+    var countTail: String {
+        let all = max(total, rows.count)
+        return "of \(all) \(all == 1 ? "prop" : "props") shown"
+    }
+
+    /// Why the list is empty, for the message that takes the list's place.
+    var emptyReason: String {
+        let typed = filters.search.trimmingCharacters(in: .whitespaces)
+        if !typed.isEmpty {
+            return filters.narrowsBesidesSearch ? "Nothing matches “\(typed)” with your filters." : "Nothing matches “\(typed)”."
+        }
+        if filters.narrowsBesidesSearch { return "No props match your filters." }
+        if !filters.sport.isEmpty { return "No \(Teams.sportName(filters.sport)) props on the board right now." }
+        return "No props on the board right now."
+    }
+
+    /// Whether Reset Filters would change what is listed.
+    var canReset: Bool { filters.narrows }
 
     /// Sports the board has lines for right now, in the web board's tab order.
     var sportTabs: [String] {
@@ -135,7 +159,7 @@ final class BoardModel: ObservableObject {
         loadTask?.cancel()
         seq += 1
         booted = false
-        rows = []; total = 0; fetched = 0; games = []; watch = []; watchSides = [:]; groupPicks = [:]; presets = []
+        rows = []; total = 0; games = []; watch = []; watchSides = [:]; groupPicks = [:]; presets = []
         gamesSport = nil
         errorText = nil
     }
@@ -192,7 +216,6 @@ final class BoardModel: ObservableObject {
             }
             rows = list
             total = r.total
-            fetched = r.rows.count
             errorText = nil
         } catch is CancellationError {
         } catch APIError.unauthorized {
