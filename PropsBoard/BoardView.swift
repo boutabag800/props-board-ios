@@ -77,24 +77,49 @@ struct BoardView: View {
     @EnvironmentObject private var ref: RefData
     @EnvironmentObject private var prefs: Prefs
     @State private var showFilters = false
+    @StateObject private var search = SearchModel()
+    @State private var priceFor: Prop?
 
     var body: some View {
         NavigationStack {
             ScrollView {
                 LazyVStack(spacing: 10) {
-                    sportTabs
-                    if !board.games.isEmpty { gamesStrip }
-                    if !board.statTabs.isEmpty { statTabs }
-                    controls
-                    content
+                    if let notice = board.starNotice { noticeBanner(notice) }
+                    if search.showsResults {
+                        SearchResultsView(model: search, order: board.sportTabs, pick: pickPlayer, pickGame: pickGame)
+                    } else {
+                        sportTabs
+                        if !board.games.isEmpty { gamesStrip }
+                        if !board.statTabs.isEmpty { statTabs }
+                        controls
+                        content
+                    }
                 }
                 .padding(.bottom, 24)
             }
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("Props Board")
-            .searchable(text: $board.filters.search, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search players, teams, props")
+            .searchable(text: $search.text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Players")
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
+            // dragging the list puts the keyboard away while the search box is in use
+            .scrollDismissesKeyboard(search.text.isEmpty ? .automatic : .immediately)
+            .onChange(of: search.text) { _, new in
+                // any edit after picking a player leaves the picked name behind and brings the board back unfiltered
+                if new.trimmingCharacters(in: .whitespacesAndNewlines) != search.chosen {
+                    search.chosen = nil
+                    if !board.filters.search.isEmpty { board.filters.search = "" }
+                }
+                search.textChanged()
+            }
+            // Reset Filters clears the picked name; the box follows
+            .onChange(of: board.filters.search) { _, new in
+                if new.isEmpty, search.chosen != nil {
+                    search.chosen = nil
+                    search.text = ""
+                }
+            }
+            .sheet(item: $priceFor) { p in PriceSheet(prop: p, side: board.filters.side(for: p)) }
             .refreshable { await board.reload() }
             .navigationDestination(for: Prop.self) { p in
                 DetailView(row: p, side: board.filters.side(for: p),
@@ -110,6 +135,45 @@ struct BoardView: View {
                     .accessibilityIdentifier("board.filters")
                 }
             }
+        }
+    }
+
+    /// Shows the player's props: the sport tab switches and the box holds the full name.
+    private func pickPlayer(_ p: SearchPlayer) {
+        UIApplication.hideKeyboard()
+        search.chosen = p.player
+        board.setSport(p.sport)
+        board.filters.search = p.player
+        search.text = p.player
+    }
+
+    /// Shows that game's props: the sport tab switches and the box holds the game's name.
+    private func pickGame(_ g: SearchGame) {
+        UIApplication.hideKeyboard()
+        search.chosen = g.game
+        board.setSport(g.sport)
+        board.filters.search = g.game
+        search.text = g.game
+    }
+
+    private func noticeBanner(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            Label(text, systemImage: "lock.fill")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button { board.starNotice = nil } label: {
+                Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mute).frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(.leading, 12)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .padding(.horizontal, 14)
+        .task(id: text) {
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            if !Task.isCancelled, board.starNotice == text { board.starNotice = nil }
         }
     }
 
@@ -328,7 +392,8 @@ struct BoardView: View {
                                 showGame: board.filters.sport.isEmpty,
                                 bothSides: board.filters.showsBothSides,
                                 displayName: ref.properName(of: p.player, sport: p.sport),
-                                onStar: { Task { await board.toggleWatch(p, side: side) } })
+                                onStar: { Task { await board.toggleWatch(p, side: side) } },
+                                onStarHold: { priceFor = p })
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 14)

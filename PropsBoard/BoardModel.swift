@@ -41,6 +41,12 @@ final class BoardModel: ObservableObject {
     @Published private(set) var groupPicks: [String: GroupPick] = [:]
     @Published private(set) var presets: [Preset] = []
     @Published var presetName = ""
+    /// A sentence to show when the server refused a star change (a pick whose game has started is locked in).
+    @Published var starNotice: String?
+    /// prop id -> why a starred pick is not on the leaderboard ("late" or "unlisted"), kept on this device
+    @Published private(set) var notCounted: [String: String] = (UserDefaults.standard.dictionary(forKey: "props.pick.notcounted") as? [String: String]) ?? [:] {
+        didSet { UserDefaults.standard.set(notCounted, forKey: "props.pick.notcounted") }
+    }
 
     static let sortOptions = [
         SortOption(key: "hit_l10", label: "L10 Hit Rate"), SortOption(key: "hit_l5", label: "L5 Hit Rate"),
@@ -312,6 +318,8 @@ final class BoardModel: ObservableObject {
         if let r = try? await API.shared.watchlist() {
             watch = Set(r.items.map(\.id))
             watchSides = r.sides
+            let kept = notCounted.filter { watch.contains($0.key) }
+            if kept.count != notCounted.count { notCounted = kept }
         }
     }
 
@@ -324,17 +332,39 @@ final class BoardModel: ObservableObject {
     /// or the board's own side setting when none is given).
     func toggleWatch(_ p: Prop, side: Side? = nil) async {
         let on = !watch.contains(p.id)
-        let chosen = side ?? filters.side(for: p), before = watchSides[p.id]
+        _ = await setStar(p, on: on, side: side, price: nil)
+    }
+
+    /// Stars a prop with a price the person typed. Returns a sentence when it did not work.
+    func starWithPrice(_ p: Prop, side: Side, price: String) async -> String? {
+        await setStar(p, on: true, side: side, price: price)
+    }
+
+    /// Returns a sentence when the server refused the change, else nil.
+    private func setStar(_ p: Prop, on: Bool, side: Side?, price: String?) async -> String? {
+        let chosen = side ?? filters.side(for: p), before = watchSides[p.id], was = watch.contains(p.id)
+        starNotice = nil
         if on { watch.insert(p.id); watchSides[p.id] = chosen } else { watch.remove(p.id); watchSides[p.id] = nil }
         do {
-            try await API.shared.setWatch(p, side: chosen, on: on)
+            let answer = try await API.shared.setWatch(p, side: chosen, on: on, price: price)
+            if on {
+                if let answer, answer.counted == false { notCounted[p.id] = answer.why ?? "unlisted" } else { notCounted[p.id] = nil }
+            } else {
+                notCounted[p.id] = nil
+            }
         } catch {
-            if on { watch.remove(p.id) } else { watch.insert(p.id) }
+            if was { watch.insert(p.id) } else { watch.remove(p.id) }
             watchSides[p.id] = before
-            return
+            let text = LB.isLockedIn(error) ? LB.lockedIn : (error as? APIError).flatMap { e -> String? in
+                if case .http(400, "price"?) = e { return LB.sentence(e) }
+                return nil
+            }
+            if let text, price == nil { starNotice = text }
+            return text ?? "The pick could not be saved. Try again."
         }
         if let picks = try? await API.shared.groupPicks(sport: filters.sport) { groupPicks = picks }
         if filters.watchOnly && !on { await load() }
+        return nil
     }
 
     // MARK: Saved filter sets

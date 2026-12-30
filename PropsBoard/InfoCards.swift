@@ -137,7 +137,7 @@ struct InfoSheet: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            SheetHeader(title: info.title, subtitle: "How To Read This Card") { dismiss() }
+            SheetHeader(title: info.title, subtitle: info.key == "dcChat" ? "How This Chat Works" : info.key == "lbRules" ? "How It Works" : "How To Read This Card") { dismiss() }
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     ForEach(Array(info.sections.enumerated()), id: \.offset) { i, s in

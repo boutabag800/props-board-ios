@@ -1,5 +1,12 @@
 {
   "note": "Test account for the local mock server only. Not a real props-board login.",
   "username": "demo",
-  "password": "demo-986f2d66a6"
+  "password": "demo-986f2d66a6",
+  "others": [
+    {
+      "note": "Second test account for the local mock server only: an older password account, to try linking Discord to a non-admin.",
+      "username": "pip_ebd3",
+      "password": "Mkfba2912f4dfd7q"
+    }
+  ]
 }

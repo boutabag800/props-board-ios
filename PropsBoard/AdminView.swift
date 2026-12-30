@@ -62,16 +62,46 @@ final class AdminModel: ObservableObject {
     @Published private(set) var busy = false
     @Published var notice: Notice?
     @Published var issued: Issued?
+    /// How people sign in on this server. Nil on a server that has no Discord sign-in, and then the
+    /// Dashboard is exactly what it was before Discord.
+    @Published private(set) var settings: AdminSettings?
+    @Published private(set) var channels: [AdminChannel] = []
+
+    var discordOn: Bool { settings?.discord == true }
+    /// The old password tools (add an account, requests, resets) show only while passwords are on.
+    var passwordsOn: Bool { !discordOn || settings?.passwordLogin != false }
 
     func load() async {
         defer { loadedOnce = true }
+        if let s = try? await API.shared.adminSettings() { settings = s }
         do {
             users = try await API.shared.adminUsers()
         } catch {
             notice = Notice(text: Self.sentence(error), ok: false)
         }
+        if discordOn, settings?.chat == true, let list = try? await API.shared.adminChannels() { channels = list }
         // no requests is the usual case; a failure here just leaves the section out, as on the website
-        requests = (try? await API.shared.adminRequests()) ?? []
+        requests = passwordsOn ? ((try? await API.shared.adminRequests()) ?? []) : []
+    }
+
+    func setPasswordLogin(_ on: Bool) async {
+        _ = await run(on ? "Password sign-in is on." : "Password sign-in is off.") { try await API.shared.adminSetPasswordLogin(on) }
+    }
+
+    func block(_ user: AdminUser, on: Bool) async {
+        _ = await run("\(on ? "Blocked" : "Unblocked") \(user.display).") { try await API.shared.adminBlock(user.username, on: on) }
+    }
+
+    /// Flips one channel and saves the whole choice at once; the box goes back if the save fails.
+    func toggleChannel(_ id: String) async {
+        guard let i = channels.firstIndex(where: { $0.id == id }) else { return }
+        channels[i].on.toggle()
+        do {
+            try await API.shared.adminSaveChannels(channels.filter(\.on).map(\.id))
+        } catch {
+            if let j = channels.firstIndex(where: { $0.id == id }) { channels[j].on.toggle() }
+            notice = Notice(text: Self.sentence(error), ok: false)
+        }
     }
 
     func exists(_ username: String) -> Bool { users.contains { $0.username == username } }
@@ -124,6 +154,7 @@ final class AdminModel: ObservableObject {
     static func sentence(_ error: Error) -> String {
         var s = (error as? LocalizedError)?.errorDescription ?? error.localizedDescription
         s = s.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s == "discord" { return "Passwords are switched off." }
         guard let first = s.first else { return "Something went wrong. Try again." }
         s = first.uppercased() + s.dropFirst()
         if let last = s.last, !".!?".contains(last) { s += "." }
@@ -132,6 +163,8 @@ final class AdminModel: ObservableObject {
 }
 
 struct AdminView: View {
+    /// With chat on the admin has no Settings tab: a gear at the top right opens it here.
+    var settingsInside = false
     @StateObject private var model = AdminModel()
     @State private var newName = ""
     @State private var newPassword = ""
@@ -150,6 +183,7 @@ struct AdminView: View {
         case reset(AdminUser)
         case remove(AdminUser)
         case deny(SignupRequest)
+        case passwordsOff
 
         var id: String {
             switch self {
@@ -157,6 +191,7 @@ struct AdminView: View {
             case .reset(let u): return "reset:" + u.username
             case .remove(let u): return "remove:" + u.username
             case .deny(let r): return "deny:" + r.username
+            case .passwordsOff: return "passwordsOff"
             }
         }
 
@@ -164,8 +199,9 @@ struct AdminView: View {
             switch self {
             case .replace(let u, _): return "\(u) already has an account. Replace the password?"
             case .reset(let u): return "Reset the password for \(u.username)?"
-            case .remove(let u): return "Remove \(u.username)? They will lose access."
+            case .remove(let u): return "Remove \(u.display)? They will lose access."
             case .deny(let r): return "Deny and delete the request from \(r.username)?"
+            case .passwordsOff: return "Turn off passwords? People who have not connected Discord will not be able to sign in."
             }
         }
 
@@ -175,6 +211,7 @@ struct AdminView: View {
             case .reset: return "Reset Password"
             case .remove: return "Remove Account"
             case .deny: return "Deny Request"
+            case .passwordsOff: return "Turn Off Passwords"
             }
         }
     }
@@ -186,10 +223,19 @@ struct AdminView: View {
                     tiles
                     if let notice = model.notice { banner(notice) }
                     if let issued = model.issued { issuedCard(issued) }
-                    addCard
-                    if !model.requests.isEmpty { requestsCard }
+                    if model.discordOn {
+                        signInCard
+                        if model.settings?.chat == true { channelsCard }
+                    }
+                    if model.passwordsOn {
+                        addCard
+                        if !model.requests.isEmpty { requestsCard }
+                    }
+                    SlipPayoutsCard()
                     accountsCard
-                    Text("The admin login is not listed here; its password is the SITE_PASSWORD secret in Cloudflare. Resetting a password logs that person out of every device straight away. Removing an account blocks it within about a minute.")
+                    Text(model.passwordsOn
+                         ? "The admin login is not listed here; its password is the SITE_PASSWORD secret in Cloudflare. Resetting a password logs that person out of every device straight away. Removing an account blocks it within about a minute."
+                         : "The admin login is not listed here. Removing an account blocks it within about a minute.")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.mute)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -199,6 +245,18 @@ struct AdminView: View {
             }
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("Admin Dashboard")
+            .toolbar {
+                if settingsInside {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        NavigationLink {
+                            SettingsView(embedded: true)
+                        } label: {
+                            Image(systemName: "gearshape").frame(minWidth: 44, minHeight: 44)
+                        }
+                        .accessibilityLabel("Settings")
+                    }
+                }
+            }
             .scrollDismissesKeyboard(.interactively)
             .refreshable { await model.load() }
             .task { await model.load() }
@@ -239,6 +297,8 @@ struct AdminView: View {
             Task { await model.remove(user.username) }
         case .deny(let request):
             Task { await model.answer(request, approve: false) }
+        case .passwordsOff:
+            Task { await model.setPasswordLogin(false) }
         }
     }
 
@@ -406,7 +466,9 @@ struct AdminView: View {
 
     private var shown: [AdminUser] {
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
-        return q.isEmpty ? model.users : model.users.filter { $0.username.contains(q) }
+        return q.isEmpty ? model.users : model.users.filter {
+            $0.username.contains(q) || (model.discordOn && ($0.display.lowercased().contains(q) || ($0.handle?.lowercased().contains(q) ?? false)))
+        }
     }
 
     private var accountsCard: some View {
@@ -426,30 +488,172 @@ struct AdminView: View {
                     .padding(.vertical, 10)
             }
             ForEach(shown) { user in
-                HStack(spacing: 8) {
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(user.username).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
-                        Text(detail(user)).font(.system(size: 12)).foregroundStyle(Theme.mute)
-                    }
-                    Spacer(minLength: 6)
-                    Menu {
-                        Button("Reset Password", systemImage: "arrow.clockwise") { ask = .reset(user) }
-                        Button("Set Password…", systemImage: "key") { typedPassword = ""; setFor = user }
-                        Button("Remove Account", systemImage: "trash", role: .destructive) { ask = .remove(user) }
-                    } label: {
-                        Image(systemName: "ellipsis.circle")
-                            .font(.system(size: 20))
-                            .foregroundStyle(Theme.accent)
-                            .frame(width: 40, height: 40)
-                    }
-                    .disabled(model.busy)
-                    .accessibilityLabel("Manage \(user.username)")
-                }
-                .padding(.vertical, 5)
-                .overlay(alignment: .top) { Rectangle().fill(Theme.fill).frame(height: 1) }
+                if model.discordOn { discordRow(user) } else { passwordRow(user) }
             }
         }
         .card()
+    }
+
+    /// An account's row as it was before Discord.
+    private func passwordRow(_ user: AdminUser) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(user.username).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                Text(detail(user)).font(.system(size: 12)).foregroundStyle(Theme.mute)
+            }
+            Spacer(minLength: 6)
+            Menu {
+                Button("Reset Password", systemImage: "arrow.clockwise") { ask = .reset(user) }
+                Button("Set Password…", systemImage: "key") { typedPassword = ""; setFor = user }
+                Button("Remove Account", systemImage: "trash", role: .destructive) { ask = .remove(user) }
+            } label: {
+                Image(systemName: "ellipsis.circle")
+                    .font(.system(size: 20))
+                    .foregroundStyle(Theme.accent)
+                    .frame(width: 40, height: 40)
+            }
+            .disabled(model.busy)
+            .accessibilityLabel("Manage \(user.username)")
+        }
+        .padding(.vertical, 5)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.fill).frame(height: 1) }
+    }
+
+    /// A row on a server with Discord: picture, name and handle, then the buttons.
+    private func discordRow(_ user: AdminUser) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 10) {
+                AvatarView(url: user.avatar, name: user.display, size: 40)
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(spacing: 6) {
+                        Text(user.display).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)
+                        if user.blocked { TagText(text: "BLOCKED", color: Theme.bad) }
+                    }
+                    if let handle = user.handle {
+                        Text("@" + handle).font(.system(size: 13)).foregroundStyle(Theme.mute)
+                    }
+                    Text(discordDetail(user)).font(.system(size: 12)).foregroundStyle(Theme.mute)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(spacing: 6) {
+                Button(user.blocked ? "Unblock" : "Block") { Task { await model.block(user, on: !user.blocked) } }
+                    .font(.system(size: 14, weight: .semibold))
+                    .frame(minWidth: 64, minHeight: 44)
+                Button("Remove", role: .destructive) { ask = .remove(user) }
+                    .font(.system(size: 14))
+                    .frame(minWidth: 64, minHeight: 44)
+                if model.passwordsOn && !user.discord {
+                    Menu {
+                        Button("Reset Password", systemImage: "arrow.clockwise") { ask = .reset(user) }
+                        Button("Set Password…", systemImage: "key") { typedPassword = ""; setFor = user }
+                    } label: {
+                        Image(systemName: "key")
+                            .font(.system(size: 16))
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 44, height: 44)
+                    }
+                    .accessibilityLabel("Password tools for \(user.display)")
+                }
+                Spacer(minLength: 0)
+            }
+            .disabled(model.busy)
+            .padding(.leading, 50)
+        }
+        .padding(.vertical, 5)
+        .overlay(alignment: .top) { Rectangle().fill(Theme.fill).frame(height: 1) }
+    }
+
+    private func discordDetail(_ user: AdminUser) -> String {
+        var parts = [user.lastLogin == nil ? "Never signed in" : "Last sign-in \(Self.ago(user.lastLogin))"]
+        if let n = user.picks { parts.append(n == 1 ? "1 pick" : "\(n) picks") }
+        return parts.joined(separator: " · ")
+    }
+
+    // MARK: Sign-in and chat channels
+
+    private var signInCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            CardTitle(text: "Sign-In")
+            if let s = model.settings {
+                Text("\(s.linked) of \(s.linked + s.unlinked) older \(s.linked + s.unlinked == 1 ? "account" : "accounts") \(s.linked == 1 ? "has" : "have") connected Discord.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(Theme.text)
+            }
+            Toggle("Password Sign-In", isOn: Binding(
+                get: { model.settings?.passwordLogin ?? true },
+                set: { on in
+                    if on { Task { await model.setPasswordLogin(true) } } else { ask = .passwordsOff }
+                }))
+                .font(.system(size: 15))
+                .frame(minHeight: 44)
+                .disabled(model.busy)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    /// The server's channels as a checklist, grouped by category, saved as each box changes.
+    private var channelsCard: some View {
+        let groups = Self.groups(model.channels)
+        return VStack(alignment: .leading, spacing: 4) {
+            CardTitle(text: "Chat Channels")
+            Text("Everyone in your server who can see a channel in Discord can see it here.")
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.mute)
+                .padding(.bottom, 4)
+            if groups.isEmpty {
+                Text("No channels found.").font(.system(size: 13)).foregroundStyle(Theme.mute)
+            }
+            ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
+                if let name = group.name {
+                    Text(name.uppercased())
+                        .font(.system(size: 11, weight: .semibold))
+                        .tracking(0.6)
+                        .foregroundStyle(Theme.mute)
+                        .padding(.top, 8)
+                }
+                ForEach(group.channels) { ch in
+                    Button { Task { await model.toggleChannel(ch.id) } } label: {
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: ch.on ? "checkmark.circle.fill" : "circle")
+                                .font(.system(size: 20))
+                                .foregroundStyle(ch.on ? Theme.accent : Theme.mute)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text("# " + ch.name).font(.system(size: 15)).foregroundStyle(Theme.text)
+                                if !ch.send {
+                                    Text("Read only here: the bot is missing Manage Webhooks.")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(Theme.mute)
+                                        .multilineTextAlignment(.leading)
+                                }
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(ch.on ? .isSelected : [])
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .card()
+    }
+
+    private struct ChannelGroup {
+        let name: String?
+        var channels: [AdminChannel]
+    }
+
+    /// Channels in the server's order, with each category's channels together under its name.
+    private static func groups(_ list: [AdminChannel]) -> [ChannelGroup] {
+        var out: [ChannelGroup] = []
+        for ch in list {
+            if let i = out.firstIndex(where: { $0.name == ch.category }) { out[i].channels.append(ch) } else { out.append(ChannelGroup(name: ch.category, channels: [ch])) }
+        }
+        return out
     }
 
     private func detail(_ user: AdminUser) -> String {

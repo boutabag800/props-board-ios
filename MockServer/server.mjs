@@ -4,7 +4,7 @@
 //
 //   node MockServer/server.mjs            -> http://localhost:8787
 //
-// Log in with the test account in MockServer/seed.json. Point the app at it from the login
+// Log in with the test account in MockServer/seed.json, or with Discord (a made-up one: see discord.mjs). Point the app at it from the login
 // screen's "Server" field, or launch the Simulator build with:
 //   xcrun simctl launch booted Mr.Tea.PropsBoard -props.serverURL http://localhost:8787
 
@@ -12,9 +12,11 @@ import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import { makeDiscord } from './discord.mjs';
 import { makeGameApi } from './game.mjs';
+import { makeLeaderboard } from './leaderboard.mjs';
 import { makeCollegeApi } from './college.mjs';
 import { SOCCER, SOCCER_SCHEDULE, SOCCER_SEASON_GAMES, SOCCER_GAP_DAYS, SOCCER_ROLES, SOCCER_NO_NUMBERS, SOCCER_LINE, soccerLeague, soccerPool, soccerBase, soccerGame, soccerKey, makeSoccerApi } from './soccer.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -214,13 +216,11 @@ const wkey = x => [x.game, x.player, x.stat, x.line == null ? '' : Number(x.line
 const publicRow = (row, side) => { const { _und, _pos, ...rest } = row; return side && side !== 'over' ? { ...rest, ..._und } : rest; };
 
 // ---------- per-account state (in memory) ----------
-const sessions = new Map();     // token -> username
-const watch = new Map();        // wkey -> posted item
+// accounts, sessions, each account's starred picks and saved filters: see discord.mjs
 let failWatch = 0;              // test helper: how many of the next watchlist saves to refuse (see /__failwatch)
 let shortSeason = 0;            // test helper: when set, every game log is cut to this many games (see /__short)
 let emptyBoard = false;         // test helper: when on, the board has no props at all (see /__empty)
 let noSoccerTables = false;     // test helper: when on, every soccer table is missing, as before the soccer job has run (see /__nosoccer)
-let presets = [];
 const RECORD_SAMPLES = (() => {
   const src = ROWS.filter(r => r.is_main && r.sport === 'NBA').slice(0, 4), results = ['hit', 'miss', 'push', 'dnp'];
   return src.map((r, i) => {
@@ -297,9 +297,8 @@ const DVP = { nba: dvpTable(), nbavs: vsTable(), nbateam: teamTable(), logos: { 
 // ---------- http ----------
 const send = (res, code, body, headers = {}) => { const s = JSON.stringify(body); res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }); res.end(s); };
 const readBody = req => new Promise(resolve => { let s = ''; req.on('data', c => { s += c; if (s.length > 1e6) req.destroy(); }); req.on('end', () => { try { resolve(JSON.parse(s || '{}')); } catch { resolve({}); } }); });
-const cookieToken = req => (/(?:^|;\s*)pb_session=([^;]+)/.exec(req.headers.cookie || '') || [])[1];
 
-function propsQuery(q) {
+function propsQuery(q, watch) {
   const has = k => q.has(k) && q.get(k) !== '';
   const num = k => Number(q.get(k));
   const side = q.get('side') || 'over';
@@ -645,88 +644,19 @@ function nhlZones(q) {
     tdz: realTable('tdz_nhl' + club.toLowerCase()) ?? NHL_LEAGUE.clubs[club] ?? null, pz2: null, tdz2: null };
 }
 
-// ---------- admin dashboard (accounts, sign-up requests, password resets) ----------
-// The same routes, rules and error wording as the real site. The test login is the admin unless
-// the server is started with MOCK_ADMIN=0, which shows the app as an ordinary account sees it.
+// ---------- accounts, sign-in with the made-up Discord, admin dashboard, chat ----------
+// The test login is the admin unless the server is started with MOCK_ADMIN=0, which shows the app as an
+// ordinary account sees it. Everything else about accounts is in discord.mjs.
 const IS_ADMIN = process.env.MOCK_ADMIN !== '0';
-const daysAgo = n => new Date(Date.now() - n * 86400e3).toISOString();
-let accounts = [
-  { username: 'alex', created_at: daysAgo(40), last_login: daysAgo(0.1) }, { username: 'casey.m', created_at: daysAgo(21), last_login: daysAgo(3) },
-  { username: 'jordan_k', created_at: daysAgo(12), last_login: daysAgo(9) }, { username: 'sam', created_at: daysAgo(30), last_login: daysAgo(1) },
-  { username: 'taylor-9', created_at: daysAgo(2), last_login: null },
-];
-let signups = [
-  { username: 'riley', note: 'Friend of Sam, from the Sunday group', created_at: daysAgo(0.2) },
-  { username: 'morgan22', note: '', created_at: daysAgo(1.5) },
-];
-const validUser = u => /^[a-z0-9_.-]{2,24}$/.test(u) && u !== 'admin';
-const COMMON_PW = new Set(['password', 'password1', 'password12', 'password123', '1234567890', '12345678910', 'qwertyuiop', 'qwerty12345', 'iloveyou123', 'letmein1234', 'welcome1234', 'admin12345', 'changeme123']);
-function pwProblem(pw, u) {
-  if (typeof pw !== 'string' || pw.length < 10) return 'password must be at least 10 characters';
-  if (pw.length > 128) return 'password is too long (128 max)';
-  if (!/[A-Za-z]/.test(pw) || !/[0-9]/.test(pw)) return 'password needs at least one letter and one number';
-  if (u && pw.toLowerCase().includes(u)) return "password can't contain your username";
-  if (COMMON_PW.has(pw.toLowerCase()) || /^(.)\1+$/.test(pw)) return 'that password is too common, pick another';
-  return '';
-}
-async function admin(route, req, res) {
-  if (!IS_ADMIN) return send(res, 403, { error: 'admin only' });
-  if (route === '/api/admin/users' && req.method === 'GET') return send(res, 200, { users: [...accounts].sort((a, b) => a.username < b.username ? -1 : 1) });
-  if (route === '/api/admin/requests' && req.method === 'GET') return send(res, 200, { requests: [...signups].sort((a, b) => a.created_at < b.created_at ? -1 : 1) });
-  if (req.method !== 'POST') return send(res, 404, { error: 'not found' });
-  const b = await readBody(req), u = String(b.username || '').trim().toLowerCase();
-  const has = () => accounts.some(a => a.username === u);
-  if (route === '/api/admin/users') {
-    if (!validUser(u)) return send(res, 400, { error: 'username: 2-24 letters, numbers, . _ - (not admin)' });
-    const bad = pwProblem(b.password, u); if (bad) return send(res, 400, { error: bad });
-    accounts = accounts.filter(a => a.username !== u).concat({ username: u, created_at: new Date().toISOString(), last_login: null });
-    return send(res, 200, { ok: true });
-  }
-  if (route === '/api/admin/requests/approve' || route === '/api/admin/requests/deny') {
-    if (!signups.some(r => r.username === u)) return send(res, 404, { error: 'no such request' });
-    const approve = route.endsWith('approve'), taken = has();
-    signups = signups.filter(r => r.username !== u);
-    if (approve && taken) return send(res, 409, { error: 'that username already has an account; request removed' });
-    if (approve) accounts.push({ username: u, created_at: new Date().toISOString(), last_login: null });
-    return send(res, 200, { ok: true });
-  }
-  if (route === '/api/admin/users/reset') {
-    if (!validUser(u)) return send(res, 400, { error: 'bad username' });
-    const bad = pwProblem(b.password, u); if (bad) return send(res, 400, { error: bad });
-    if (!has()) return send(res, 404, { error: 'no such user' });
-    return send(res, 200, { ok: true });
-  }
-  if (route === '/api/admin/users/delete') {
-    if (!validUser(u)) return send(res, 400, { error: 'bad username' });
-    accounts = accounts.filter(a => a.username !== u);
-    return send(res, 200, { ok: true });
-  }
-  return send(res, 404, { error: 'not found' });
-}
+const D = makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey });
+const L = makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT });   // the leaderboard, slips, locks, search and its clock: see leaderboard.mjs
 
 const server = http.createServer(async (req, res) => {
   const u = new URL(req.url, `http://localhost:${PORT}`), q = u.searchParams, route = u.pathname;
   await new Promise(r => setTimeout(r, 40));
 
-  if (route === '/login' && req.method === 'POST') {
-    const b = await readBody(req);
-    if (String(b.username || '').trim().toLowerCase() !== SEED.username || b.password !== SEED.password) return send(res, 401, { error: 'bad login' });
-    const token = crypto.randomBytes(16).toString('hex');
-    sessions.set(token, SEED.username);
-    return send(res, 200, { ok: true }, { 'set-cookie': `pb_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000` });
-  }
-  if (route === '/logout' && req.method === 'POST') {
-    sessions.delete(cookieToken(req));
-    return send(res, 200, { ok: true }, { 'set-cookie': 'pb_session=; Path=/; Max-Age=0' });
-  }
-  // test helper for the website preview: signs this browser in as the test account, with no password typed
-  if (route === '/__login') {
-    const token = crypto.randomBytes(16).toString('hex');
-    sessions.set(token, SEED.username);
-    res.writeHead(302, { 'set-cookie': `pb_session=${token}; Path=/; HttpOnly; SameSite=Lax; Max-Age=2592000`, location: '/' });
-    return res.end();
-  }
-  if (route === '/__expire') { sessions.clear(); return send(res, 200, { ok: true, note: 'every session ended (test helper)' }); }
+  if (await D.publicRoute(req, res, u)) return;   // sign-in, the made-up Discord, its test helpers and pictures
+  if (await L.publicRoute(req, res, u)) return;   // /__lb and /__clock
   if (route === '/__failwatch') { failWatch = Number(q.get('n')) || 1; return send(res, 200, { ok: true, note: `the next ${failWatch} watchlist save(s) will be refused (test helper)` }); }
   if (route === '/__short') {
     shortSeason = Math.max(0, Math.floor(Number(q.get('n')) || 0));
@@ -740,6 +670,15 @@ const server = http.createServer(async (req, res) => {
     emptyBoard = q.get('on') !== '0';
     return send(res, 200, { ok: true, note: emptyBoard ? 'the board has no props (test helper)' : 'the board is back (test helper)' });
   }
+  if (SITE_DIR && route === '/admin' && req.method === 'GET') {   // the Dashboard page, for an admin session only, as on the real server
+    const sess = D.session(req);
+    if (!sess || !D.isAdmin(sess.user)) { res.writeHead(302, { location: '/' }); return res.end(); }
+    try {
+      const file = path.join(SITE_DIR, 'admin_page.js'), html = (await import(pathToFileURL(file).href + '?t=' + fs.statSync(file).mtimeMs + '-' + Date.now())).default;
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' });
+      return res.end(html);
+    } catch (e) { return send(res, 500, { error: 'admin_page.js could not be loaded: ' + e.message }); }
+  }
   if (SITE_DIR && req.method === 'GET' && !route.startsWith('/api/')) {
     const name = route === '/' ? 'index.html' : route.slice(1);
     if (/^[\w.-]+$/.test(name) && name !== 'sw.js' && !name.startsWith('_')) {
@@ -752,19 +691,19 @@ const server = http.createServer(async (req, res) => {
   }
   if (!route.startsWith('/api/')) return send(res, 404, { error: 'not found' });
 
-  const user = sessions.get(cookieToken(req));
-  if (!user) return send(res, 401, { error: 'login required' });
-
-  if (route.startsWith('/api/admin/')) return admin(route, req, res);
+  const sess = D.session(req);
+  if (!sess) return send(res, 401, { error: 'login required' });
+  const user = sess.user, mine = D.stateOf(user), watch = mine.watch;
+  if (await L.apiRoute(route, req, res, sess, u)) return;   // /api/lb, /api/search, /api/admin/lb
+  if (await D.apiRoute(route, req, res, sess, u)) return;   // /api/me, link, admin and chat routes
 
   switch (route) {
-    case '/api/me': return send(res, 200, { user, admin: IS_ADMIN });
     case '/api/meta': {
       const sports = [...new Set(ROWS.map(r => r.sport))].sort(), by = {};
       for (const s of sports) by[s] = [...new Set(ROWS.filter(r => r.sport === s).map(r => r.stat))].sort();
       return send(res, 200, { sports, books: [...BOOKS].sort(), stats: [...new Set(ROWS.map(r => r.stat))].sort(), teams: [...new Set(ROWS.map(r => r.team))].sort(), stats_by_sport: by, game_times: [...new Set(SCHEDULE.map(g => g.t))].sort(), last_updated: UPDATED });
     }
-    case '/api/props': return send(res, 200, emptyBoard ? { rows: [], total: 0 } : propsQuery(q));
+    case '/api/props': return send(res, 200, emptyBoard ? { rows: [], total: 0 } : propsQuery(q, watch));
     case '/api/players': {   // who is on the board in one sport, as [name, team] pairs, like the site
       const seen = new Map();
       if (!emptyBoard) for (const r of ROWS) if (r.sport === q.get('sport') && !seen.has(r.player)) seen.set(r.player, r.team);
@@ -786,7 +725,7 @@ const server = http.createServer(async (req, res) => {
     case '/api/grouppicks': {
       const picks = {};
       ROWS.filter(r => r.is_main && (!q.get('sport') || r.sport === q.get('sport'))).slice(0, 2)
-        .forEach((r, i) => { picks[`${r.game}|${r.player}|${r.stat}|${r.line}`] = { n: i + 1, who: ['sam', 'alex'].slice(0, i + 1) }; });
+        .forEach((r, i) => { picks[`${r.game}|${r.player}|${r.stat}|${r.line}`] = { n: i + 1, who: ['sam', 'alex'].slice(0, i + 1).map(D.nameOf) }; });
       return send(res, 200, { picks });
     }
     case '/api/watchlist': {
@@ -794,13 +733,15 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         if (failWatch > 0) { failWatch--; return send(res, 500, { error: 'could not save (test helper)' }); }
         if (!b.player || !b.stat) return send(res, 400, { error: 'player and stat are required' });
-        if (b.on) watch.set(wkey(b), b); else watch.delete(wkey(b));
-        return send(res, 200, { ok: true });
+        const out = L.star(user, b, watch);   // saves or removes the pick, and answers with what the leaderboard says about it
+        if (out.code !== 200) return send(res, out.code, out.body);
+        if (!b.on) RECORD_SAMPLES.forEach(x => { if (wkey(x) === wkey(b)) x._deleted = true; });
+        return send(res, 200, out.body);
       }
-      return send(res, 200, { items: [...watch.values()] });
+      return send(res, 200, { items: [...watch.values()].map(x => L.wide(user, x)) });
     }
     case '/api/watchlist/record': {
-      const items = [...[...watch.values()].map(x => ({ ...x, result: 'pending', actual: null })), ...RECORD_SAMPLES.filter(x => !x._deleted)];
+      const items = [...[...watch.values()].map(x => ({ ...L.wide(user, x), result: 'pending', actual: null })), ...RECORD_SAMPLES.filter(x => !x._deleted).map(x => L.wide(user, x))];
       const summary = { hit: 0, miss: 0, push: 0, dnp: 0, pending: 0 };
       items.forEach(x => { summary[x.result]++; });
       return send(res, 200, { items, summary });
@@ -809,18 +750,14 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'POST') {
         const b = await readBody(req), name = String(b.name || '').trim();
         if (!name) return send(res, 400, { error: 'name is required' });
-        presets = presets.filter(p => p.name !== name);
-        if (!b.del) presets.push({ name, data: JSON.stringify(b.data || {}) });
+        mine.presets = mine.presets.filter(p => p.name !== name);
+        if (!b.del) mine.presets.push({ name, data: JSON.stringify(b.data || {}) });
         return send(res, 200, { ok: true });
       }
-      return send(res, 200, { items: presets });
+      return send(res, 200, { items: mine.presets });
     }
     default: return send(res, 404, { error: 'not found' });
   }
 });
-
-// deleting a results-record pick arrives as a watchlist POST with on:false; honour it for the samples too
-const baseDelete = watch.delete.bind(watch);
-watch.delete = key => { RECORD_SAMPLES.forEach(x => { if (wkey(x) === key) x._deleted = true; }); return baseDelete(key); };
 
 server.listen(PORT, '127.0.0.1', () => console.log(`mock props-board API on http://localhost:${PORT}  (${ROWS.length} props, ${PLAYERS.length} players)`));

@@ -947,6 +947,66 @@
           "t": "A player who came on for the last 20 minutes had little chance to shoot. Counting only the games with real minutes shows what {last} does when he plays."
         }
       ]
+    },
+    {
+      "key": "dcChat",
+      "title": "Discord Chat",
+      "sections": [
+        {
+          "h": "Discord Chat",
+          "t": "This is the server's Discord chat. You can read and send in the same channels you see in Discord, right here."
+        },
+        {
+          "h": "What You See",
+          "t": "Only the channels picked for this chat, and of those only the ones your Discord roles let you see. New messages arrive on their own every few seconds."
+        },
+        {
+          "h": "Sending",
+          "t": "A message you send here appears in Discord under your name and picture, with a small APP tag beside it. Nobody is pinged from here: @everyone, roles and names arrive as plain text."
+        },
+        {
+          "h": "What Is Not Here",
+          "t": "Direct messages, other servers, voice, threads, reactions and file uploads stay in Discord. Open In Discord takes you to the same channel there."
+        },
+        {
+          "h": "Rules",
+          "t": "The server's rules apply here too. A member who is timed out can read but not send, and every message sent from here is logged with the account that sent it."
+        }
+      ]
+    },
+    {
+      "key": "lbRules",
+      "title": "Leaderboard",
+      "sections": [
+        {
+          "h": "How Scoring Works",
+          "t": "Every pick risks 1 unit. A pick that hits wins what its price pays: +150 wins 1.5 units and -200 wins 0.5. A miss loses the unit. A push, or a player who did not play, costs nothing."
+        },
+        {
+          "h": "What Counts",
+          "t": "A starred prop counts when it was on the board and its game had not started at the moment you starred it. Once the game starts the pick is locked in: it cannot be removed or changed."
+        },
+        {
+          "h": "Prices",
+          "t": "A pick uses the board's best price for your side at the moment you star it. If you bought it somewhere else you can type your own price, and it is marked TYPED for everyone to see."
+        },
+        {
+          "h": "Slips",
+          "t": "Group 2 to 6 starred picks into one slip. A slip risks 1 unit, every pick in it has to hit, and it pays a multiple that grows with its size, shown on the slip. A pick that pushes drops out and the slip pays as the smaller size."
+        },
+        {
+          "h": "Locks",
+          "t": "You can name one Lock Of The Day and one Lock Of The Week. The daily lock counts double and the weekly one triple, both ways: a hit pays 2 or 3 times as much and a miss costs 2 or 3 units. Locks close an hour before the game."
+        },
+        {
+          "h": "Standings",
+          "t": "Boards rank by units won. A tie goes to the biggest single win, then to the most plus-money wins, then on the weekly board to the closest guess at the combined score of the week's last game. ROI is units won divided by units risked."
+        },
+        {
+          "h": "Milestones",
+          "t": "Each person's card tracks nine milestones, such as wins, hot streaks, locks that hit and slips won. The bar shows how close the next level is."
+        }
+      ]
     }
   ]
 }

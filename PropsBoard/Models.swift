@@ -250,12 +250,30 @@ struct GamesResponse: Decodable {
 }
 
 struct Me: Decodable {
+    /// The internal username. It keys the account's data and is not shown to people.
     let user: String
     let admin: Bool
+    /// The display name (the username for an account without Discord).
+    let name: String
+    /// The Discord username, when the account has Discord.
+    let handle: String?
+    let avatar: URL?
+    let discord: Bool
+    /// True when the account has no Discord yet and the server offers it.
+    let link: Bool
+    /// True for a password session. A server that doesn't say is an older one, which only has passwords.
+    let pw: Bool
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
         user = c.str("user") ?? ""
         admin = c.flag("admin")
+        name = (c.str("name") ?? "").isEmpty ? (c.str("user") ?? "") : (c.str("name") ?? "")
+        handle = c.str("handle").flatMap { $0.isEmpty ? nil : $0 }
+        avatar = Safe.webURL(c.str("avatar"))
+        discord = c.flag("discord")
+        link = c.flag("link")
+        pw = (try? c.decode(Bool.self, forKey: AnyKey("pw"))) ?? true
     }
 }
 
@@ -693,11 +711,14 @@ struct WatchlistResponse: Decodable {
     let items: [Prop]
     /// prop id -> the side it was starred on
     let sides: [String: Side]
+    /// prop id -> what the leaderboard knows about the pick (price, lock, slip)
+    let metas: [String: PickMeta]
 
     init(from decoder: Decoder) throws {
         let picks: [RecordItem] = try decoder.container(keyedBy: AnyKey.self).arr("items")
         items = picks.map(\.prop)
         sides = Dictionary(picks.map { ($0.prop.id, $0.side) }, uniquingKeysWith: { first, _ in first })
+        metas = Dictionary(picks.map { ($0.prop.id, $0.meta) }, uniquingKeysWith: { first, _ in first })
     }
 }
 
@@ -707,11 +728,14 @@ struct RecordItem: Decodable, Identifiable {
     let result: String
     let actual: Double?
     let side: Side
+    /// What the leaderboard adds to a pick; empty on a server without one.
+    let meta: PickMeta
     var id: String { prop.id }
 
     init(from decoder: Decoder) throws {
         prop = try Prop(from: decoder)
         let c = try decoder.container(keyedBy: AnyKey.self)
+        meta = PickMeta(c)
         result = c.str("result") ?? "pending"
         actual = c.num("actual")
         side = (c.str("side") ?? "over") == "under" ? .under : .over
@@ -784,6 +808,13 @@ struct AdminUser: Decodable, Identifiable, Hashable {
     let username: String
     let created: Date?
     let lastLogin: Date?
+    /// Discord fields, present once the server has Discord sign-in.
+    let name: String?
+    let handle: String?
+    let avatar: URL?
+    let discord: Bool
+    let blocked: Bool
+    let picks: Int?
     var id: String { username }
 
     init(from decoder: Decoder) throws {
@@ -791,7 +822,16 @@ struct AdminUser: Decodable, Identifiable, Hashable {
         username = c.str("username") ?? ""
         created = Fmt.parseISO(c.str("created_at"))
         lastLogin = Fmt.parseISO(c.str("last_login"))
+        name = c.str("name").flatMap { $0.isEmpty ? nil : $0 }
+        handle = c.str("handle").flatMap { $0.isEmpty ? nil : $0 }
+        avatar = Safe.webURL(c.str("avatar"))
+        discord = c.flag("discord")
+        blocked = c.flag("blocked")
+        picks = c.num("picks").map { Int($0) }
     }
+
+    /// What people see for this account.
+    var display: String { name ?? username }
 }
 
 struct AdminUsersResponse: Decodable {
@@ -829,5 +869,48 @@ struct OKResponse: Decodable {
     let error: String?
     init(from decoder: Decoder) throws {
         error = (try? decoder.container(keyedBy: AnyKey.self))?.str("error")
+    }
+}
+
+/// `/api/admin/settings`: how people sign in on this server.
+struct AdminSettings: Decodable {
+    let passwordLogin: Bool
+    let discord: Bool
+    let chat: Bool
+    let linked: Int
+    let unlinked: Int
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        passwordLogin = c.str("password_login") != "off"
+        discord = c.flag("discord")
+        chat = c.flag("chat")
+        linked = Int(c.num("linked") ?? 0)
+        unlinked = Int(c.num("unlinked") ?? 0)
+    }
+}
+
+/// One text channel of the Discord server, and whether the app shows it.
+struct AdminChannel: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    let category: String?
+    var on: Bool
+    /// False when the bot is missing Manage Webhooks there, so people could read but not post.
+    let send: Bool
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        id = c.str("id") ?? ""
+        name = c.str("name") ?? ""
+        category = c.str("category").flatMap { $0.isEmpty ? nil : $0 }
+        on = c.flag("on")
+        send = (try? c.decode(Bool.self, forKey: AnyKey("send"))) ?? true
+    }
+}
+
+struct AdminChannelsResponse: Decodable {
+    let channels: [AdminChannel]
+    init(from decoder: Decoder) throws {
+        let all: [AdminChannel] = try decoder.container(keyedBy: AnyKey.self).arr("channels")
+        channels = all.filter { !$0.id.isEmpty }
     }
 }

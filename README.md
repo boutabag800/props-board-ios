@@ -102,7 +102,7 @@ xcrun simctl launch booted Mr.Tea.PropsBoard -props.serverURL http://localhost:8
 
 The mock's test account is an admin, with sample accounts and sign-up requests behind the Dashboard tab. Start it with `MOCK_ADMIN=0` to log in as an ordinary account instead (no Dashboard tab).
 
-Four test helpers: `GET /__expire` ends every session, to test the quiet re-login; `GET /__failwatch?n=1` makes the mock refuse the next star that is saved; `GET /__short?n=1` cuts every game log to that many games, to test a player who has only just come back (`n=0` puts the full logs back); and `GET /__empty` takes every prop off the board, to test an empty list (`/__empty?on=0` puts them back).
+Four test helpers: `GET /__expire` ends every session (of every kind), to test the quiet re-login; `GET /__failwatch?n=1` makes the mock refuse the next star that is saved; `GET /__short?n=1` cuts every game log to that many games, to test a player who has only just come back (`n=0` puts the full logs back); and `GET /__empty` takes every prop off the board, to test an empty list (`/__empty?on=0` puts them back).
 
 The mock has made-up hockey tables too, in the shapes the backend's daily hockey job writes, goals by zone included, and it answers `/api/players`. For development only, `NHL_REAL_DIR=/path/to/a/folder` serves real tables from a folder that job wrote in its dry run (`nhl_shots.py --dry`), and `NHL_REAL_AS="made-up name=real name"` shows a real skater's table on a made-up skater's card.
 
@@ -113,6 +113,49 @@ The mock has made-up hockey tables too, in the shapes the backend's daily hockey
 `MockServer/soccer.mjs` makes up a Champions League game (Arsenal at Real Betis) and an MLS game (Atlanta United FC at Charlotte FC) with made-up players, their board rows in the stat ids the soccer job's contract names (passes and tackles rows have no numbers behind them), their game logs, and the player tables and league index in the shape the backend's soccer job writes. On each side one player has missed the latest three games, one came on as a substitute several times, and one has a game whose minutes are unknown. `GET /__nosoccer?on=1` makes every soccer table missing, as before the job has run (`on=0` brings them back); the app keeps the tables for a session, so relaunch it after using the helper. For development only, `SOCCER_REAL_DIR=/path/to/a/folder` serves the job's real tables (its `--dry` output) and `SOCCER_REAL_AS="made-up name=table key;another=another key"` shows a real player's table, and his real games as the bars, on a made-up player's card.
 
 The mock can also serve the website's own page, to preview website changes against the same made-up data: start it with `SITE_DIR=/path/to/the/site/folder` and open `http://localhost:8787/__login`, which signs the browser in as the test account and goes to the board.
+
+### The made-up Discord
+
+The mock also has a made-up Discord, for building and testing Discord sign-in and the Discord chat tab with no internet and no real account (`MockServer/discord.mjs`). Every route in the Discord contract works: `/auth/config`, `/auth/discord/start` and `/auth/discord/callback` (the real way, with a state cookie and a one-time code), `POST /auth/app/exchange` (checks a SHA-256 challenge), linking by token or by password, blocking, the password switch, and the chat. Sign-in goes to a local page titled "Mock Discord" with four made-up people as big buttons and a Cancel link. The mock's session cookie is named `pb_auth`, as on the real server.
+
+The four people:
+
+| Person | What they can do |
+|---|---|
+| Rowan Pike | A normal member: sees and posts in all three channels. |
+| Sage Marlow | A member who is timed out: reads everything, cannot post. |
+| Indigo Thorne | A member who cannot post in the second channel (picks) and cannot see the third (staff). |
+| Wynn Castell | Not in the server: no channels, and the invite link `https://discord.gg/example` to show a Join button. |
+
+The server is called Mock Props Club and has three channels, general and picks (under Community) and staff (under Staff), with a few hundred messages (replies, an image, a file, a bot's embed, reactions, an edited message, a very long one, links, bold, italic and code, mentions, and one sent through the app). A made-up member, Cass Whitfield, posts a short message in general every 20 seconds. Chat pages carry `more` and `oldest`; the second channel (picks) hands out 30 messages a page instead of 50, so a client's paging rule (a short page is not always the start) can be tried. Pictures are small local PNGs at `/__img/<name>.png`, so nothing needs the internet. The seed login is the admin and a password account; `seed.json` also holds a second older password account (under `others`) with three starred picks and a saved filter, to try linking a non-admin.
+
+More test helpers: `GET /__discord?on=0` (or `on=1`) turns Discord sign-in off or on (`/__discord?down=1` makes the callback fail with `discord`); `GET /__chat?on=0` (or `on=1`) turns chat off or on; `GET /__chat?down=1` (or `down=0`) makes every chat route answer 502 `{ "error": "discord" }`; `GET /__chat?gap=0` removes the 2-second wait between messages (the default is `gap=2000`); `GET /__passwords?on=0` (or `on=1`) turns password sign-in off or on. By default Discord sign-in, chat and passwords are all on. `GET /__expire` ends every session of every kind.
+
+To check all of it, run `node MockServer/discord_check.mjs`. It starts the mock on a spare port, walks every route, prints one line per check and the pass and fail counts, stops the mock and exits non-zero if anything failed. It takes about half a minute because it waits once for the 20-second poster.
+
+### The made-up leaderboard and search
+
+`MockServer/leaderboard.mjs` answers the leaderboard contract (`props-board-site/tests/leaderboard_contract.md`, sections 1 to 7) from made-up data: starring with a typed price (`POST /api/watchlist` takes `price` and answers `counted`, `why`, `price`, `typed`; the list and the record gain `counted`, `price`, `typed`, `pay`, `lk`, `slip`), slips (`POST /api/lb/slip`, `/api/lb/slip/break`), locks (`POST /api/lb/lock`), `GET /api/lb/me`, the day, week and all-time boards (`GET /api/lb?board=day|week|all&date=`), the finale guess (`POST /api/lb/guess`), a person's card (`GET /api/lb/profile?u=`), the admin's slip payouts (`GET` and `POST /api/admin/lb`), `"board": true` in `/auth/config`, and search across every sport (`GET /api/search?q=`).
+
+Twelve made-up people have three weeks of graded entries, and every number on a board is worked out from those entries by the contract's rules (a single pick wins its pay or loses 1 unit, a daily lock doubles and a Lock Of The Week triples both ways, a slip pays its multiple minus the unit staked), never typed in. Weeks run Tuesday to Monday and days are Central (UTC minus 6 hours). Pictures come from `/__img/avatar-<n>.png`.
+
+| Person | What they are for |
+|---|---|
+| The test account | Mid-table, with pending counted picks: three more than an hour away, one on a daily lock, one inside the hour (its lock is closed), one whose game has started (it is locked in), and a two-leg slip. It has no picture, to show the initials. |
+| Riley Brooks and Alex Rivera | Level on units last week, apart by their biggest single win. |
+| Cass Whitfield and Dax Ferrow | Level on everything: a shared rank on every board. |
+| Rowan Pike and Lio Brandt | Level on everything but the finale guess: the closer guess ranks first once the finale has a total. |
+| Ember Quill | Only pending picks: listed with nothing risked and no ROI. |
+| Sage Marlow | A slip that hit, a Lock Of The Day that hit, a run of 13 wins in a row (a full Hot Streak bar). |
+| Indigo Thorne | A Lock Of The Week that hit, and today's daily lock still pending. |
+| Nova Kessler | A daily lock that lost (locked in), yesterday and today. |
+| Jules Okafor | A slip that lost, a typed-price win (35 cents), and a daily lock that pushed. |
+
+The mock has its own clock and its own test helpers (all GET, no login): `/__clock?hours=<n>` sets the leaderboard's clock n hours ahead of real time, so games start and locks close (`/__clock?hours=0` puts it back); `/__lb?finale=open|started|final|none` sets this week's finale (a game that takes guesses, one that has started, one with the final combined score of 221, or none yet); `/__lb?empty=1` empties every board, `/__lb?empty=0` brings them back. The mock's board never drops a game that has started, so starring one after `/__clock` gives the "late" answer. Start the mock with `MOCK_LB_DEMO=0` to leave the test account without the made-up picks (the Discord check does).
+
+`GET /api/search` also answers `games`: up to 12 games on the board whose "Away @ Home" name holds the text, earliest first, each with its distinct prop count (`total` counts players only).
+
+To check all of it, run `node MockServer/leaderboard_check.mjs`. It starts the mock on a spare port, walks every route and every error code, recomputes people's weeks from their entries and compares them with the boards, prints one line per check and the pass and fail counts, stops the mock and exits non-zero if anything failed.
 
 ## Project structure
 

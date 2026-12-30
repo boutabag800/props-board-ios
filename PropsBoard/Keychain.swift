@@ -50,4 +50,46 @@ enum Keychain {
         ]
         SecItemDelete(query as CFDictionary)
     }
+
+    // MARK: Discord session token
+    // The value of the server's session cookie after a Discord sign-in, kept so the person stays signed
+    // in if the system forgets the cookie. Like the saved login, it belongs to one server only.
+
+    private static func tokenService(_ server: URL) -> String {
+        service(server).replacingOccurrences(of: ".login|", with: ".token|")
+    }
+
+    static func saveToken(_ token: String, server: URL) {
+        clearToken(server: server)
+        guard let data = token.data(using: .utf8) else { return }
+        let item: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: tokenService(server),
+            kSecAttrAccount as String: "pb_auth",
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        SecItemAdd(item as CFDictionary, nil)
+    }
+
+    static func loadToken(server: URL) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: tokenService(server),
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &out) == errSecSuccess,
+              let data = out as? Data, let token = String(data: data, encoding: .utf8), !token.isEmpty else { return nil }
+        return token
+    }
+
+    static func clearToken(server: URL) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: tokenService(server),
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
 }

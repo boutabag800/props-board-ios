@@ -86,15 +86,25 @@ struct MainTabs: View {
             MyPicksView()
                 .tabItem { Label("My Picks", systemImage: "star") }
                 .badge(board.watch.count)
+            // the server's Discord chat, when it has one set up
+            if session.config.chat {
+                DiscordView()
+                    .tabItem { Label("Discord", systemImage: "bubble.left.and.bubble.right") }
+            }
             // the website's admin dashboard, for the admin login only (the server refuses everyone else anyway)
+            // never more than five tabs: with chat on, the admin opens Settings from the Dashboard's gear
+            let settingsInDashboard = session.isAdmin && session.config.chat
             if session.isAdmin {
-                AdminView()
+                AdminView(settingsInside: settingsInDashboard)
                     .tabItem { Label("Dashboard", systemImage: "person.2.badge.gearshape") }
             }
-            SettingsView()
-                .tabItem { Label("Settings", systemImage: "gearshape") }
+            if !settingsInDashboard {
+                SettingsView()
+                    .tabItem { Label("Settings", systemImage: "gearshape") }
+            }
         }
         .task { await board.boot() }
+        .sheet(isPresented: $session.offerLink) { ConnectOfferSheet() }
     }
 }
 
@@ -107,11 +117,19 @@ struct LoginView: View {
     @State private var password = ""
     @State private var remember = true
     @State private var busy = false
+    @State private var discordBusy = false
+    @State private var showPassword = false
     @State private var message: String?
     @State private var showServer = false
     @FocusState private var focus: Field?
 
     private enum Field { case user, pass }
+
+    /// Discord sign-in is on and passwords are off: only the admin's own password is left.
+    private var adminOnly: Bool { session.config.discord && !session.config.password }
+
+    /// The username and password form: always on a server without Discord, behind a small link otherwise.
+    private var formShown: Bool { !session.config.discord || showPassword }
 
     var body: some View {
         ZStack {
@@ -127,44 +145,16 @@ struct LoginView: View {
                         .font(.system(size: 22, weight: .semibold))
                         .foregroundStyle(Theme.text)
 
-                    TextField("Username", text: $username)
-                        .textContentType(.username)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.next)
-                        .focused($focus, equals: .user)
-                        .onSubmit { focus = .pass }
-                        .fieldStyle()
-                        .accessibilityIdentifier("login.username")
-                    SecureField("Password", text: $password)
-                        .textContentType(.password)
-                        .submitLabel(.go)
-                        .focused($focus, equals: .pass)
-                        .onSubmit { submit() }
-                        .fieldStyle()
-                        .accessibilityIdentifier("login.password")
-                    Toggle("Save Login on This Device", isOn: $remember)
-                        .font(.system(size: 14))
-                        .foregroundStyle(Theme.mute)
+                    if session.config.discord { discordSection }
 
-                    Button(action: submit) {
-                        Group {
-                            if busy { ProgressView().tint(Theme.onAccent) } else { Text("Log In").font(.system(size: 17, weight: .semibold)) }
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 46)
-                        .foregroundStyle(Theme.onAccent)
-                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    }
-                    .buttonStyle(.plain)
-                    .disabled(busy || username.isEmpty || password.isEmpty)
-                    .opacity(username.isEmpty || password.isEmpty ? 0.6 : 1)
-                    .accessibilityIdentifier("login.submit")
+                    if formShown { passwordForm }
 
                     if let message {
                         Text(message)
                             .font(.system(size: 13))
                             .foregroundStyle(Theme.bad)
                             .multilineTextAlignment(.center)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
 
                     DisclosureGroup(isExpanded: $showServer) {
@@ -185,10 +175,12 @@ struct LoginView: View {
                         Text("Server").font(.system(size: 13)).foregroundStyle(Theme.mute)
                     }
 
-                    Text("Use the same username and password as the Props Board website. Need an account? Request one on the website and the admin will approve it.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(Theme.mute)
-                        .multilineTextAlignment(.center)
+                    if !session.config.discord {
+                        Text("Use the same username and password as the Props Board website. Need an account? Request one on the website and the admin will approve it.")
+                            .font(.system(size: 12))
+                            .foregroundStyle(Theme.mute)
+                            .multilineTextAlignment(.center)
+                    }
                 }
                 .padding(24)
                 .background(Theme.panel, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
@@ -201,16 +193,107 @@ struct LoginView: View {
         .onAppear {
             username = session.savedUser
             message = session.notice
-            focus = username.isEmpty ? .user : .pass
+            if !session.config.discord { focus = username.isEmpty ? .user : .pass }
+        }
+        // the server can be changed on this screen: ask the new one what it offers once typing stops
+        .task(id: server.baseURL) {
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled else { return }
+            await session.refreshConfig()
         }
     }
 
+    // MARK: Discord
+
+    private var discordSection: some View {
+        VStack(spacing: 6) {
+            Button {
+                guard !discordBusy else { return }
+                discordBusy = true
+                message = nil
+                Task {
+                    message = await session.signInWithDiscord()
+                    discordBusy = false
+                }
+            } label: {
+                Group {
+                    if discordBusy {
+                        ProgressView().tint(Theme.onAccent)
+                    } else {
+                        Label("Continue With Discord", systemImage: "bubble.left.and.bubble.right.fill")
+                            .font(.system(size: 17, weight: .semibold))
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 54)
+                .foregroundStyle(Theme.onAccent)
+                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(discordBusy)
+            .accessibilityIdentifier("login.discord")
+
+            Button(showPassword ? "Hide" : (adminOnly ? "Admin Password" : "Use A Password Instead")) {
+                showPassword.toggle()
+                message = nil
+                if showPassword { focus = adminOnly ? .pass : .user }
+            }
+            .font(.system(size: adminOnly ? 12 : 13))
+            .foregroundStyle(Theme.mute)
+            .frame(minHeight: 44)
+            .accessibilityIdentifier("login.password.toggle")
+        }
+    }
+
+    // MARK: Password
+
+    private var passwordForm: some View {
+        VStack(spacing: 14) {
+            if !adminOnly {
+                TextField("Username", text: $username)
+                    .textContentType(.username)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .submitLabel(.next)
+                    .focused($focus, equals: .user)
+                    .onSubmit { focus = .pass }
+                    .fieldStyle()
+                    .accessibilityIdentifier("login.username")
+            }
+            SecureField("Password", text: $password)
+                .textContentType(.password)
+                .submitLabel(.go)
+                .focused($focus, equals: .pass)
+                .onSubmit { submit() }
+                .fieldStyle()
+                .accessibilityIdentifier("login.password")
+            Toggle("Save Login on This Device", isOn: $remember)
+                .font(.system(size: 14))
+                .foregroundStyle(Theme.mute)
+
+            Button(action: submit) {
+                Group {
+                    if busy { ProgressView().tint(Theme.onAccent) } else { Text("Log In").font(.system(size: 17, weight: .semibold)) }
+                }
+                .frame(maxWidth: .infinity, minHeight: 46)
+                .foregroundStyle(Theme.onAccent)
+                .background(Theme.accent, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .disabled(busy || !formReady)
+            .opacity(formReady ? 1 : 0.6)
+            .accessibilityIdentifier("login.submit")
+        }
+    }
+
+    private var formReady: Bool { (adminOnly || !username.isEmpty) && !password.isEmpty }
+
     private func submit() {
-        guard !busy, !username.isEmpty, !password.isEmpty else { return }
+        guard !busy, formReady else { return }
         busy = true
         message = nil
+        let name = adminOnly ? "admin" : username
         Task {
-            let failure = await session.login(username: username, password: password, remember: remember)
+            let failure = await session.login(username: name, password: password, remember: remember)
             busy = false
             if let failure { message = failure } else { password = "" }
         }
@@ -240,13 +323,44 @@ struct SettingsView: View {
     @EnvironmentObject private var server: ServerConfig
     @EnvironmentObject private var prefs: Prefs
     @State private var confirmLogout = false
+    @State private var showOlder = false
+    /// True when pushed onto another screen's navigation stack (the admin's Dashboard) instead of being a tab.
+    var embedded = false
 
     var body: some View {
-        NavigationStack {
-            Form {
+        if embedded { form } else { NavigationStack { form } }
+    }
+
+    private var form: some View {
+        Form {
                 Section("Account") {
-                    LabeledContent("Logged In As", value: session.user + (session.isAdmin ? " (admin)" : ""))
+                    HStack(spacing: 12) {
+                        AvatarView(url: session.avatar, name: session.displayName, size: 44)
+                        VStack(alignment: .leading, spacing: 2) {
+                            HStack(spacing: 6) {
+                                Text(session.displayName).font(.headline).foregroundStyle(Theme.text)
+                                if session.isAdmin { TagText(text: "ADMIN") }
+                            }
+                            if let handle = session.handle {
+                                Text("@" + handle).font(.subheadline).foregroundStyle(Theme.mute)
+                            }
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .accessibilityElement(children: .combine)
+                    if session.isFreshDiscord {
+                        Button("Have An Older Account?") { showOlder = true }
+                            .foregroundStyle(Theme.mute)
+                    }
                     Button("Log Out", role: .destructive) { confirmLogout = true }
+                }
+                if session.canLink {
+                    Section {
+                        Text("Connect your Discord account to keep your picks when passwords are switched off.")
+                            .font(.subheadline)
+                            .foregroundStyle(Theme.mute)
+                        ConnectDiscordButton()
+                    }
                 }
                 Section("Display") {
                     Picker("Theme", selection: $prefs.theme) {
@@ -273,10 +387,10 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
             .navigationTitle("Settings")
+            .sheet(isPresented: $showOlder) { LinkAccountSheet() }
             .confirmationDialog("Log out of Props Board?", isPresented: $confirmLogout, titleVisibility: .visible) {
                 Button("Log Out", role: .destructive) { Task { await session.logout() } }
                 Button("Cancel", role: .cancel) {}
             }
-        }
     }
 }

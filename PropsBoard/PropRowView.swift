@@ -57,6 +57,8 @@ struct PropRowView: View {
     /// the stats feed's spelling of the name, when the app knows it
     var displayName: String? = nil
     let onStar: () -> Void
+    /// Long-press on the star: the Your Price sheet
+    var onStarHold: (() -> Void)? = nil
 
     private var price: PriceInfo? { row.priceInfo(side) }
 
@@ -78,15 +80,20 @@ struct PropRowView: View {
 
     private var header: some View {
         HStack(alignment: .center, spacing: 10) {
-            Button(action: onStar) {
-                Image(systemName: watched ? "star.fill" : "star")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(watched ? Color(red: 0.1, green: 0.07, blue: 0) : Theme.star)
-                    .frame(width: 34, height: 34)
-                    .background(watched ? Theme.star : Theme.star.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel(watched ? "Remove from My Picks" : "Add to My Picks")
+            Image(systemName: watched ? "star.fill" : "star")
+                .font(.system(size: 16, weight: .semibold))
+                .foregroundStyle(watched ? Color(red: 0.1, green: 0.07, blue: 0) : Theme.star)
+                .frame(width: 34, height: 34)
+                .background(watched ? Theme.star : Theme.star.opacity(0.12), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .contentShape(Rectangle().inset(by: -5))
+                // a tap stars as always; holding the star opens Your Price
+                .onTapGesture(perform: onStar)
+                .onLongPressGesture(minimumDuration: 0.45) { onStarHold?() }
+                .accessibilityElement()
+                .accessibilityLabel(watched ? "Remove from My Picks" : "Add to My Picks")
+                .accessibilityAddTraits(.isButton)
+                .accessibilityAction(named: "Your Price") { onStarHold?() }
+                .accessibilityAction { onStar() }
 
             PlayerBadge(name: row.player, size: 34)
 

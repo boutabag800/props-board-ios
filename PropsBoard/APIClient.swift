@@ -98,11 +98,15 @@ final class API {
         }
     }
 
-    func get<T: Decodable>(_ path: String, _ query: [(String, String)] = []) async throws -> T {
+    private func getRequest(_ path: String, _ query: [(String, String)] = []) -> URLRequest {
         var req = URLRequest(url: url(path, query))
         req.mainDocumentURL = base   // first-party request, so a SameSite login cookie is sent
         req.setValue("application/json", forHTTPHeaderField: "Accept")
-        return try decode(try await perform(req))
+        return req
+    }
+
+    func get<T: Decodable>(_ path: String, _ query: [(String, String)] = []) async throws -> T {
+        return try decode(try await perform(getRequest(path, query)))
     }
 
     private func postRequest(_ path: String, _ body: [String: Any]) -> URLRequest {
@@ -141,6 +145,87 @@ final class API {
     }
 
     func me() async throws -> Me { try await get("api/me") }
+
+    // MARK: Discord sign-in
+
+    /// Which ways of signing in the server offers. Needs no login; a server without Discord answers 404
+    /// or something else, and that reads as "Discord off".
+    func authConfig() async throws -> AuthConfig {
+        var req = URLRequest(url: url("auth/config"))
+        req.mainDocumentURL = base
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        let (data, http) = try await send(req)
+        guard (200...299).contains(http.statusCode) else { return .off }
+        return (try? JSONDecoder().decode(AuthConfig.self, from: data)) ?? .off
+    }
+
+    /// Trades the one-time code and the secret for a session. Sets the session cookie and answers with its value.
+    func exchangeDiscord(code: String, verifier: String) async throws -> DiscordLogin {
+        try await loginRequest("auth/app/exchange", ["code": code, "verifier": verifier])
+    }
+
+    /// A fresh Discord account takes over an older username-and-password account.
+    func linkPassword(username: String, password: String) async throws -> DiscordLogin {
+        try await loginRequest("api/link/password", ["username": username, "password": password, "app": true])
+    }
+
+    /// These answer 401 for a wrong code or password, which is not an ended session, so they skip the 401 handling.
+    private func loginRequest(_ path: String, _ body: [String: Any]) async throws -> DiscordLogin {
+        let (data, http) = try await send(postRequest(path, body))
+        guard (200...299).contains(http.statusCode) else { throw APIError.http(http.statusCode, API.errorMessage(data)) }
+        return try decode(data)
+    }
+
+    /// A token good for 5 minutes, to connect Discord to the signed-in account.
+    func linkStart() async throws -> String {
+        let data = try await post("api/link/start", [:])
+        guard let token = (try? JSONDecoder().decode(DiscordLogin.self, from: data))?.token, !token.isEmpty else {
+            throw APIError.decoding("The server sent something this app couldn't read.")
+        }
+        return token
+    }
+
+    /// The session cookie's value, which is what the Keychain keeps for a Discord sign-in.
+    func sessionToken() -> String? {
+        HTTPCookieStorage.shared.cookies(for: base)?.first { $0.name == "pb_auth" && !$0.value.isEmpty }?.value
+    }
+
+    /// Puts the session cookie back from a saved token.
+    func restoreSession(token: String) {
+        guard let host = base.host else { return }
+        var props: [HTTPCookiePropertyKey: Any] = [
+            .name: "pb_auth", .value: token, .domain: host, .path: "/",
+            .expires: Date().addingTimeInterval(30 * 86400),
+        ]
+        if base.scheme == "https" { props[.secure] = "TRUE" }
+        if let cookie = HTTPCookie(properties: props) { HTTPCookieStorage.shared.setCookie(cookie) }
+    }
+
+    // MARK: Discord chat
+
+    func chatState() async throws -> (ChatState, (id: String, name: String, avatar: URL?)?) {
+        let data = try await perform(getRequest("api/chat/state"))
+        let state: ChatState = try decode(data)
+        var mine: (id: String, name: String, avatar: URL?)?
+        if let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any], let m = obj["me"] as? [String: Any],
+           let id = m["id"] as? String {
+            mine = (id, (m["name"] as? String) ?? "You", Safe.webURL(m["avatar"] as? String))
+        }
+        return (state, mine)
+    }
+
+    /// The latest 50 (or `{ same: true }` when `have` is still current), or the 50 before one message.
+    func chatMessages(channel: String, have: String? = nil, before: String? = nil) async throws -> ChatMessagesResponse {
+        var q = [("channel", channel)]
+        if let have { q.append(("have", have)) }
+        if let before { q.append(("before", before)) }
+        return try await get("api/chat/messages", q)
+    }
+
+    func chatSend(channel: String, text: String) async throws -> ChatMessage? {
+        let data = try await post("api/chat/send", ["channel": channel, "text": text])
+        return (try? JSONDecoder().decode(ChatSendResponse.self, from: data))?.message
+    }
 
     // MARK: Board
 
@@ -255,14 +340,59 @@ final class API {
 
     func watchRecord() async throws -> RecordResponse { try await get("api/watchlist/record") }
 
-    func setWatch(_ p: Prop, side: Side, on: Bool) async throws {
+    /// Stars or unstars a prop. Starring answers whether the pick is on the leaderboard and the price kept for it;
+    /// `price` is a price the person typed (cents like "35", or American odds like "+150").
+    @discardableResult
+    func setWatch(_ p: Prop, side: Side, on: Bool, price: String? = nil) async throws -> StarAnswer? {
         var body: [String: Any] = [
             "game": p.game, "player": p.player, "stat": p.stat, "game_time": p.gameTimeRaw,
             "sport": p.sport, "team": p.team, "books": p.books, "side": side.rawValue, "on": on,
         ]
         body["line"] = p.line.map { $0 as Any } ?? NSNull()
-        try await post("api/watchlist", body)
+        if on, let price, !price.isEmpty { body["price"] = price }
+        let data = try await post("api/watchlist", body)
+        return on ? try? JSONDecoder().decode(StarAnswer.self, from: data) : nil
     }
+
+    // MARK: Search and the leaderboard
+
+    func search(_ q: String) async throws -> SearchResponse { try await get("api/search", [("q", q)]) }
+
+    func lbBoard(_ board: String, date: String?) async throws -> LBBoard {
+        var q = [("board", board)]
+        if let date { q.append(("date", date)) }
+        return try await get("api/lb", q)
+    }
+
+    func lbMe() async throws -> LBMe { try await get("api/lb/me") }
+
+    func lbProfile(_ u: String) async throws -> LBProfile { try await get("api/lb/profile", [("u", u)]) }
+
+    private static func pickKey(_ p: Prop) -> [String: Any] {
+        ["game": p.game, "player": p.player, "stat": p.stat, "line": p.line.map { $0 as Any } ?? NSNull(), "game_time": p.gameTimeRaw]
+    }
+
+    /// Makes a slip of 2 to 6 of the person's own picks. Answers the slip's id.
+    func lbMakeSlip(_ picks: [Prop]) async throws {
+        try await post("api/lb/slip", ["picks": picks.map(API.pickKey)])
+    }
+
+    func lbBreakSlip(_ id: String) async throws { try await post("api/lb/slip/break", ["id": id]) }
+
+    /// `kind` is "d", "w" or "" (takes the lock off).
+    func lbLock(pick: Prop, kind: String) async throws {
+        try await post("api/lb/lock", ["pick": API.pickKey(pick), "kind": kind])
+    }
+
+    func lbLock(slip: String, kind: String) async throws {
+        try await post("api/lb/lock", ["slip": slip, "kind": kind])
+    }
+
+    func lbGuess(_ n: Int) async throws { try await post("api/lb/guess", ["guess": n]) }
+
+    func adminSlipPayouts() async throws -> SlipPayouts { try await get("api/admin/lb") }
+
+    func adminSaveSlipPayouts(_ mults: [String: Double]) async throws { try await post("api/admin/lb", ["mults": mults]) }
 
     // MARK: Admin
     // The same calls as the website's admin dashboard. The server refuses them for anyone but the admin.
@@ -285,6 +415,27 @@ final class API {
     /// Sets a new password and signs that person out everywhere.
     func adminResetPassword(_ username: String, password: String) async throws {
         try await post("api/admin/users/reset", ["username": username, "password": password])
+    }
+
+    // Discord sign-in settings and the chat channels the app shows (only on a server with Discord).
+
+    func adminSettings() async throws -> AdminSettings { try await get("api/admin/settings") }
+
+    func adminSetPasswordLogin(_ on: Bool) async throws {
+        try await post("api/admin/settings", ["password_login": on ? "on" : "off"])
+    }
+
+    func adminBlock(_ username: String, on: Bool) async throws {
+        try await post("api/admin/users/block", ["username": username, "on": on])
+    }
+
+    func adminChannels() async throws -> [AdminChannel] {
+        let r: AdminChannelsResponse = try await get("api/admin/chat/channels")
+        return r.channels
+    }
+
+    func adminSaveChannels(_ ids: [String]) async throws {
+        try await post("api/admin/chat/channels", ["ids": ids])
     }
 
     func adminRemoveUser(_ username: String) async throws {

@@ -87,6 +87,10 @@ final class MyPicksModel: ObservableObject {
     @Published private(set) var rows: [Prop] = []
     @Published private(set) var record = RecordResponse()
     @Published private(set) var loadedOnce = false
+    /// prop id -> price, lock and slip of each pick, from the leaderboard
+    @Published private(set) var metas: [String: PickMeta] = [:]
+    /// The day, the slips and the slip payouts
+    @Published private(set) var lb = LBMe()
 
     /// Picks can be on either side, so the Under rates are always asked for.
     func load() async {
@@ -96,6 +100,8 @@ final class MyPicksModel: ObservableObject {
             rows = r.rows.filter { seen.insert($0.id).inserted }
         }
         if let r = try? await API.shared.watchRecord() { record = r }
+        if let w = try? await API.shared.watchlist() { metas = w.metas }
+        if let m = try? await API.shared.lbMe() { lb = m }
     }
 
     func drop(_ p: Prop) { rows.removeAll { $0.id == p.id } }
@@ -138,6 +144,7 @@ struct MyPicksView: View {
     @EnvironmentObject private var ref: RefData
     @EnvironmentObject private var prefs: Prefs
     @EnvironmentObject private var picks: PickPrefs
+    @EnvironmentObject private var session: Session
     @StateObject private var model = MyPicksModel()
     @State private var view = "picks"
     @AppStorage("props.watch.group") private var grouping = "game"
@@ -147,35 +154,48 @@ struct MyPicksView: View {
     /// How many old picks the server did not take on the last try.
     @State private var notAdopted = 0
     @State private var confirmDiscard = false
+    /// "picks" or "board": My Picks or the Leaderboard
+    @State private var mode = "picks"
+    @State private var notice: String?
+    @State private var building = false
+    @State private var ticked = Set<String>()
+    @State private var slipProblem: String?
+    @State private var makingSlip = false
+    @State private var breakingSlip: LBSlip?
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(spacing: 12) {
-                    Picker("View", selection: $view) {
-                        Text("Picks").tag("picks")
-                        Text("Results").tag("results")
-                    }
-                    .pickerStyle(.segmented)
-                    if view == "picks" { upcoming } else { results }
+            VStack(spacing: 0) {
+                if session.config.board {
+                    PillSegmented(options: [PillOption(value: "picks", title: "My Picks"), PillOption(value: "board", title: "Leaderboard")],
+                                  selection: $mode)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
                 }
-                .padding(.horizontal, 14)
-                .padding(.bottom, 24)
+                if mode == "board" && session.config.board {
+                    LeaderboardView()
+                } else {
+                    picksBody
+                }
             }
             .background(Theme.bg.ignoresSafeArea())
             .navigationTitle("My Picks")
-            .refreshable {
-                await board.loadWatch()
-                await model.load()
-            }
+            .navigationBarTitleDisplayMode(session.config.board ? .inline : .automatic)
             .navigationDestination(for: Prop.self) { p in
                 DetailView(row: p, side: board.pickSide(p), siblings: model.rows.filter { $0.player == p.player && $0.game == p.game })
             }
+            .navigationDestination(for: LBPerson.self) { LBProfileView(person: $0) }
             .task(id: board.watch.count) {
                 await model.load()
                 picks.keepOnly(board.watch)
             }
             .onAppear { stakeText = Fmt.num(picks.stake) }
+            .confirmationDialog("Break this slip?", isPresented: Binding(get: { breakingSlip != nil }, set: { if !$0 { breakingSlip = nil } }), titleVisibility: .visible, presenting: breakingSlip) { slip in
+                Button("Break Slip", role: .destructive) { breakSlip(slip) }
+                Button("Keep Slip", role: .cancel) {}
+            } message: { _ in
+                Text("Its picks become single picks again.")
+            }
             .confirmationDialog("Delete this pick from your record?", isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }), titleVisibility: .visible) {
                 Button("Delete", role: .destructive) {
                     if let item = pendingDelete {
@@ -191,6 +211,49 @@ struct MyPicksView: View {
         }
     }
 
+    private var picksBody: some View {
+        ScrollView {
+            VStack(spacing: 12) {
+                if let text = board.starNotice ?? notice { noticeBanner(text) }
+                Picker("View", selection: $view) {
+                    Text("Picks").tag("picks")
+                    Text("Results").tag("results")
+                }
+                .pickerStyle(.segmented)
+                if view == "picks" { upcoming } else { results }
+            }
+            .padding(.horizontal, 14)
+            .padding(.bottom, 24)
+        }
+        .refreshable {
+            await board.loadWatch()
+            await model.load()
+        }
+    }
+
+    private func noticeBanner(_ text: String) -> some View {
+        HStack(spacing: 8) {
+            Label(text, systemImage: "lock.fill")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Button {
+                notice = nil
+                board.starNotice = nil
+            } label: {
+                Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.mute).frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Dismiss")
+        }
+        .padding(.leading, 12)
+        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .task(id: text) {
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            if !Task.isCancelled, (board.starNotice ?? notice) == text { notice = nil; board.starNotice = nil }
+        }
+    }
+
     private func empty(_ text: String) -> some View {
         VStack(spacing: 8) {
             Image(systemName: "star").font(.system(size: 26)).foregroundStyle(Theme.mute)
@@ -202,14 +265,17 @@ struct MyPicksView: View {
 
     // MARK: Picks
 
+    /// Picks that are not on a slip; a slip's legs show only inside its card.
+    private var singles: [Prop] { model.rows.filter { model.metas[$0.id]?.slip == nil } }
+
     private var groups: [(title: String, sub: String, rows: [Prop])] {
         var out: [(title: String, sub: String, rows: [Prop])] = []
         if grouping == "sport" {
-            for (sport, list) in Dictionary(grouping: model.rows, by: \.sport).sorted(by: { $0.key < $1.key }) {
+            for (sport, list) in Dictionary(grouping: singles, by: \.sport).sorted(by: { $0.key < $1.key }) {
                 out.append((Teams.sportName(sport), "\(list.count) pick\(list.count == 1 ? "" : "s")", list))
             }
         } else {
-            for p in model.rows {
+            for p in singles {
                 if let i = out.firstIndex(where: { $0.title == p.game && $0.sub == Fmt.gameTime(p.gameTime) }) {
                     out[i].rows.append(p)
                 } else {
@@ -229,15 +295,130 @@ struct MyPicksView: View {
         return p.priceInfo(side).map { ($0.book, $0.odds) }
     }
 
+    // MARK: Slips, locks and the price kept for a pick
+
+    private func meta(_ p: Prop) -> PickMeta { model.metas[p.id] ?? PickMeta() }
+
+    /// A pick can be locked while it counts, is in no slip, and its game is more than an hour away.
+    private func lockable(_ p: Prop) -> Bool {
+        let m = meta(p)
+        return m.counted == true && m.slip == nil && (p.gameTime ?? .distantPast) > Date().addingTimeInterval(3600)
+    }
+
+    private func notCountedNote(_ p: Prop) -> String? {
+        guard meta(p).counted == false else { return nil }
+        let why = board.notCounted[p.id] ?? ((p.gameTime ?? .distantFuture) <= Date() ? "late" : "unlisted")
+        return LB.notCountedNote(why)
+    }
+
+    private func refreshLeaderboardParts() async {
+        await model.load()
+    }
+
+    private func setLock(_ p: Prop, _ kind: String) {
+        Task {
+            do {
+                try await API.shared.lbLock(pick: p, kind: kind)
+                notice = nil
+            } catch {
+                notice = LB.sentence(error, kind: kind)
+            }
+            await refreshLeaderboardParts()
+        }
+    }
+
+    private func setLock(_ slip: LBSlip, _ kind: String) {
+        Task {
+            do {
+                try await API.shared.lbLock(slip: slip.id, kind: kind)
+                notice = nil
+            } catch {
+                notice = LB.sentence(error, kind: kind)
+            }
+            await refreshLeaderboardParts()
+        }
+    }
+
+    private func breakSlip(_ slip: LBSlip) {
+        Task {
+            do {
+                try await API.shared.lbBreakSlip(slip.id)
+                notice = nil
+            } catch {
+                notice = LB.sentence(error)
+            }
+            await refreshLeaderboardParts()
+        }
+    }
+
+    private func makeSlip() {
+        let chosen = model.rows.filter { ticked.contains($0.id) }
+        guard (2...SlipBuilderView.most).contains(chosen.count), !makingSlip else { return }
+        makingSlip = true
+        slipProblem = nil
+        Task {
+            do {
+                try await API.shared.lbMakeSlip(chosen)
+                building = false
+                ticked = []
+                notice = nil
+                await refreshLeaderboardParts()
+            } catch {
+                slipProblem = LB.sentence(error)
+            }
+            makingSlip = false
+        }
+    }
+
+    /// At least 2 pending picks that can go on a slip.
+    private var canBuildSlip: Bool {
+        model.rows.filter { SlipBuilderView.eligible($0, model.metas[$0.id]) }.count >= 2
+    }
+
+    @ViewBuilder
+    private var slipCards: some View {
+        if !model.lb.slips.isEmpty {
+            Text("Slips")
+                .font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.text)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.top, 4)
+            ForEach(model.lb.slips) { slip in
+                SlipCardView(slip: slip, setLock: { setLock(slip, $0) }, breakSlip: { breakingSlip = slip })
+            }
+        }
+    }
+
     @ViewBuilder
     private var upcoming: some View {
         if !picks.legacy.isEmpty { legacyCard }
+        slipCards
         if !model.loadedOnce {
             ProgressView().padding(40)
         } else if model.rows.isEmpty {
             empty(board.watch.isEmpty ? "No picks yet.\nTap the star on any prop to add it here."
                                       : "None of your picks are on the board right now.")
+        } else if singles.isEmpty {
+            // every pick is on a slip: they show in their cards above
+            EmptyView()
+        } else if building {
+            SlipBuilderView(rows: singles, metas: model.metas, side: { board.pickSide($0) },
+                            mult: { model.lb.mult(for: $0) }, ticked: $ticked, problem: slipProblem, busy: makingSlip,
+                            make: makeSlip, cancel: { building = false; ticked = []; slipProblem = nil })
         } else {
+            if canBuildSlip {
+                Button {
+                    ticked = []
+                    slipProblem = nil
+                    building = true
+                } label: {
+                    Label("Build A Slip", systemImage: "list.bullet.rectangle.portrait")
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .foregroundStyle(Theme.text)
+                        .background(Theme.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(PressStyle())
+            }
             Picker("Group by", selection: $grouping) {
                 Text("By Game").tag("game")
                 Text("By Sport").tag("sport")
@@ -298,6 +479,8 @@ struct MyPicksView: View {
                     HitPill(value: p.rate("l10", side: side))
                 }
             }
+            PickExtrasView(price: meta(p).price, typed: meta(p).typed, lockable: lockable(p), lock: meta(p).lk,
+                           inSlip: meta(p).slip != nil, note: notCountedNote(p), setLock: { setLock(p, $0) })
             if !p.prices.isEmpty {
                 // every book's price for this side; the one the parlay below uses is marked, and a tap follows another
                 HStack(spacing: 4) {
@@ -332,14 +515,14 @@ struct MyPicksView: View {
     // MARK: The picks as one parlay
 
     private var totals: some View {
-        let odds = model.rows.map { price($0)?.odds }
+        let odds = singles.map { price($0)?.odds }
         let decimals = odds.compactMap { Odds.decimal($0) }
-        let parlay: Double? = !decimals.isEmpty && decimals.count == model.rows.count ? decimals.reduce(1, *) : nil
-        let sameGame = Dictionary(grouping: model.rows, by: \.game).values.filter { $0.count > 1 }.count
+        let parlay: Double? = !decimals.isEmpty && decimals.count == singles.count ? decimals.reduce(1, *) : nil
+        let sameGame = Dictionary(grouping: singles, by: \.game).values.filter { $0.count > 1 }.count
         return VStack(spacing: 10) {
-            CardTitle(text: model.rows.count == 1 ? "1 pick" : "\(model.rows.count) picks as one parlay")
+            CardTitle(text: singles.count == 1 ? "1 pick" : "\(singles.count) picks as one parlay")
             if let d = parlay {
-                row(model.rows.count == 1 ? "Odds" : "Parlay Odds", "\(Odds.american(fromDecimal: d))  (\(String(format: "%.2f", d)))")
+                row(singles.count == 1 ? "Odds" : "Parlay Odds", "\(Odds.american(fromDecimal: d))  (\(String(format: "%.2f", d)))")
                 row("Break-Even Chance", "\(Fmt.f1(100 / d))%")
                 HStack {
                     Text("Stake").font(.system(size: 14)).foregroundStyle(Theme.text)
@@ -493,6 +676,15 @@ struct MyPicksView: View {
                 Text("\(p.name)  \(p.team)").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                 Text("\(Fmt.prettyStat(p.stat)) · \(Fmt.weekday(p.gameTime))").font(.system(size: 12)).foregroundStyle(Theme.mute).lineLimit(1)
                 Text(noteText).font(.system(size: 12)).foregroundStyle(Theme.text)
+                if item.meta.price != nil || item.meta.lk != nil {
+                    HStack(spacing: 6) {
+                        if let price = item.meta.price {
+                            Text(price).font(.system(size: 12)).monospacedDigit().foregroundStyle(Theme.mute)
+                            if item.meta.typed { TagText(text: "TYPED") }
+                        }
+                        if let name = item.meta.lockName { Text("🔒 \(name)").font(.system(size: 12)).foregroundStyle(Theme.mute) }
+                    }
+                }
             }
             Spacer(minLength: 6)
             Text(MyPicksView.resultLabels[item.result] ?? item.result.capitalized)
