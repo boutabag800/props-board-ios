@@ -369,8 +369,13 @@ struct StepLine: View {
 struct TrendsCard: View {
     @ObservedObject var m: DetailModel
 
-    private static let labels = [("minutes", "Minutes", "minutes"), ("points", "Points", "points"),
-                                 ("assists", "Assists", "assists"), ("threePointersMade", "3PTM", "3PM")]
+    private static let basketballLabels = [("minutes", "Minutes", "minutes"), ("points", "Points", "points"),
+                                           ("assists", "Assists", "assists"), ("threePointersMade", "3PTM", "3PM")]
+
+    /// the tabs of the sport: Minutes, Shots, SOT and Assists for soccer
+    private var labels: [(String, String, String)] {
+        Soccer.isSport(m.row.sport) ? Soccer.trendLabels.map { ($0.key, $0.tab, $0.unit) } : Self.basketballLabels
+    }
 
     var body: some View {
         if let card = m.card, let series = card.extra[m.trend]?.games, series.count >= 6 {
@@ -378,12 +383,12 @@ struct TrendsCard: View {
             let n = v.count
             let last5 = Fmt.mean(Array(v.suffix(5))), before = Fmt.mean(Array(v.prefix(n - 5)))
             let top = max(v.max() ?? 1, 1)
-            let unit = TrendsCard.labels.first { $0.0 == m.trend }?.2 ?? m.trend
+            let unit = labels.first { $0.0 == m.trend }?.2 ?? m.trend
 
             VStack(alignment: .leading, spacing: 10) {
                 CardTitle(text: "Recent Trends", info: m.info("trends"))
                 Picker("Trend", selection: $m.trend) {
-                    ForEach(TrendsCard.labels.filter { card.extra[$0.0] != nil }, id: \.0) { l in Text(l.1).tag(l.0) }
+                    ForEach(labels.filter { card.extra[$0.0] != nil }, id: \.0) { l in Text(l.1).tag(l.0) }
                 }
                 .pickerStyle(.segmented)
                 // two averages that round to the same number are neither up nor down
@@ -426,7 +431,7 @@ struct PlayedCard: View {
         let team = m.teamGames
         if team.count >= 5 {
             let played = team.filter { $0.played }.count
-            let left = max((PlayedCard.seasonGames[m.row.sport] ?? team.count) - team.count, 0)
+            let left = m.scheduledLeft ?? max((PlayedCard.seasonGames[m.row.sport] ?? team.count) - team.count, 0)
             VStack(alignment: .leading, spacing: 8) {
                 CardTitle(text: "Games Played", info: m.info("played"))
                 Text("**\(m.displayName)** · \(played)/\(team.count) team games played")

@@ -69,6 +69,9 @@ enum Odds {
 }
 
 enum Fmt {
+    /// "1 game", "7 games": a count of games inside a sentence.
+    static func games(_ n: Int) -> String { n == 1 ? "1 game" : "\(n) games" }
+
     /// Every game time on the board is shown in Central, and says so.
     static let central = TimeZone(identifier: "America/Chicago") ?? .current
 

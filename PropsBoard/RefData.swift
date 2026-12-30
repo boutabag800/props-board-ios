@@ -46,6 +46,10 @@ final class RefData: ObservableObject {
     @Published private(set) var injuries: [String: [InjuryTeam]] = [:]
     /// The NHL league table, loaded once per session.
     @Published private(set) var nhlLeague: HockeyLeague?
+    /// The college basketball league index, loaded once per session.
+    @Published private(set) var collegeIndex: CollegeIndex?
+    /// The soccer index (club ids behind the board's team strings), loaded once per session when the board has soccer rows.
+    @Published private(set) var soccerIndex: SoccerIndex?
 
     /// Who is on the board, by sport. Loaded once per sport and kept for the session.
     @Published private(set) var boardPlayers: [String: BoardPlayerIndex] = [:]
@@ -61,6 +65,8 @@ final class RefData: ObservableObject {
     func reset() {
         dvp = [:]; vs = [:]; teamTables = [:]; collegeLogos = [:]; injuries = [:]
         positions = [:]; properNames = [:]; rankCache = [:]; started = []; nhlLeague = nil
+        collegeIndex = nil; collegeTask = nil; CollegeStore.shared.reset()
+        soccerIndex = nil; soccerTask = nil; soccerTried = nil
         boardPlayers = [:]; playersFailed = [:]
     }
 
@@ -128,6 +134,40 @@ final class RefData: ObservableObject {
         started.remove("nhlx")   // a failed try can be repeated; a loaded table is kept by `nhlLeague`
     }
 
+    private var collegeTask: Task<Void, Never>?
+
+    /// Loads the college index once; callers that arrive while it loads wait for the same answer.
+    func ensureCollege() async {
+        guard collegeIndex == nil else { return }
+        if let t = collegeTask { return await t.value }
+        let t = Task { @MainActor in
+            let index: CollegeIndex? = try? await API.shared.collegeTable("cbx")
+            if let index, index.n > 1, !index.teams.isEmpty { self.collegeIndex = index }
+        }
+        collegeTask = t
+        await t.value
+        collegeTask = nil   // a failed try can be repeated; a loaded index is kept by `collegeIndex`
+    }
+
+    private var soccerTask: Task<Void, Never>?
+    private var soccerTried: Date?
+
+    /// Loads the soccer index once; callers that arrive while it loads wait for the same answer. When the job has
+    /// not posted it yet (or the request failed) it is asked for again, but not more than once in five minutes.
+    func ensureSoccer() async {
+        guard soccerIndex == nil else { return }
+        if let t = soccerTask { return await t.value }
+        if let last = soccerTried, Date().timeIntervalSince(last) < 300 { return }
+        let t = Task { @MainActor in
+            let index: SoccerIndex? = try? await API.shared.soccerTable("scx")
+            if let index, !index.teams.isEmpty { self.soccerIndex = index }
+        }
+        soccerTask = t
+        await t.value
+        soccerTask = nil
+        if soccerIndex == nil { soccerTried = Date() }
+    }
+
     func teamTable(_ sport: String) -> TeamTable? { teamTables[sport.lowercased()] }
 
     func ensureLogos() async {
@@ -143,7 +183,9 @@ final class RefData: ObservableObject {
     }
 
     func logo(team: String?, sport: String, name: String? = nil, dark: Bool = false) -> URL? {
-        Teams.logoURL(team: team, sport: sport, college: collegeLogos, name: name, dark: dark)
+        // soccer clubs are found by their ESPN id, which only the soccer index knows
+        if Soccer.isSport(sport) { return soccerIndex?.club(sport: sport, team: team)?.logoURL }
+        return Teams.logoURL(team: team, sport: sport, college: collegeLogos, name: name, dark: dark)
     }
 
     /// A prop's own team logo. College teams are looked up by the name in the game title as well,

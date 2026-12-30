@@ -15,6 +15,8 @@ import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
 import { makeGameApi } from './game.mjs';
+import { makeCollegeApi } from './college.mjs';
+import { SOCCER, SOCCER_SCHEDULE, SOCCER_SEASON_GAMES, SOCCER_GAP_DAYS, SOCCER_ROLES, SOCCER_NO_NUMBERS, SOCCER_LINE, soccerLeague, soccerPool, soccerBase, soccerGame, soccerKey, makeSoccerApi } from './soccer.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SEED = JSON.parse(fs.readFileSync(path.join(HERE, 'seed.json'), 'utf8'));
 const PORT = Number(process.env.PORT || 8787);
@@ -41,7 +43,7 @@ const T = (ab, name) => ({ ab, key: ab, name, nick: name.split(' ').pop() });
 const NFL = [T('NYG','New York Giants'), T('DET','Detroit Lions'), T('GB','Green Bay Packers'), T('CHI','Chicago Bears'), T('DAL','Dallas Cowboys'), T('PHI','Philadelphia Eagles'), T('MIN','Minnesota Vikings'), T('WAS','Washington Commanders')];
 const NHL = [T('EDM','Edmonton Oilers'), T('WSH','Washington Capitals'), T('TOR','Toronto Maple Leafs'), T('FLA','Florida Panthers'), T('BOS','Boston Bruins'), T('NSH','Nashville Predators'), T('VGK','Vegas Golden Knights'), T('WPG','Winnipeg Jets')];
 const NCAAB = [T('COR','Cornell Big Red'), T('WASH','Washington'), T('GONZ','Gonzaga Bulldogs'), T('ARIZ','Arizona Wildcats'), T('UCLA','UCLA Bruins'), T('ORE','Oregon Ducks')];
-const LEAGUE = { NBA, NFL, NHL, NCAAB };
+const LEAGUE = { NBA, NFL, NHL, NCAAB, UCL: soccerLeague('UCL'), MLS: soccerLeague('MLS') };   // the two soccer sports: see soccer.mjs
 const team = (sport, ab) => LEAGUE[sport].find(t => t.ab === ab);
 
 const HOUR = 3600e3;
@@ -53,6 +55,7 @@ const SCHEDULE = [
   { sport: 'NFL', away: 'NYG', home: 'DET', t: at(3.25) }, { sport: 'NFL', away: 'GB', home: 'CHI', t: at(27) },
   { sport: 'NHL', away: 'EDM', home: 'WSH', t: at(2) }, { sport: 'NHL', away: 'TOR', home: 'FLA', t: at(2.5) },
   { sport: 'NCAAB', away: 'COR', home: 'WASH', t: at(5) },
+  ...SOCCER_SCHEDULE.map(g => ({ sport: g.sport, away: g.away, home: g.home, t: at(g.h) })),
 ].map(g => ({ ...g, game: `${team(g.sport, g.away).name} @ ${team(g.sport, g.home).name}` }));
 
 // ---------- players ----------
@@ -68,12 +71,13 @@ function makeName(seed) {
   return 'Player ' + seed;
 }
 
-const SEASON_GAMES = { NBA: 28, NFL: 14, NHL: 34, NCAAB: 12 };
-const GAP_DAYS = { NBA: 2.3, NFL: 7, NHL: 2.2, NCAAB: 4 };
+const SEASON_GAMES = { NBA: 28, NFL: 14, NHL: 34, NCAAB: 12, ...SOCCER_SEASON_GAMES };
+const GAP_DAYS = { NBA: 2.3, NFL: 7, NHL: 2.2, NCAAB: 4, ...SOCCER_GAP_DAYS };
 const NBA_ROLES = [['G', 1], ['G', 0.8], ['G', 0.5], ['F', 0.9], ['F', 0.55], ['C', 0.85], ['C', 0.45]];
 const NBA_COMBOS = { 'points+assists': ['points','assists'], 'points+rebounds': ['points','rebounds'], 'points+rebounds+assists': ['points','rebounds','assists'], 'rebounds+assists': ['rebounds','assists'], 'blocks+steals': ['blocks','steals'] };
 
 function baseStats(sport, pos, w) {
+  if (SOCCER[sport]) return soccerBase(pos, w);
   if (sport === 'NBA' || sport === 'NCAAB') {
     const k = sport === 'NBA' ? 1 : 0.7;
     return {
@@ -103,11 +107,12 @@ function combos(sport, v) {
 
 const PLAYERS = [];   // { name, sport, team (board abbr), key, pos, w, base, log: [{ meta, vals, min }] newest first }
 function buildTeam(sport, t, opp) {
-  const roles = sport === 'NBA' ? NBA_ROLES
+  const soc = SOCCER[sport];
+  const roles = soc ? SOCCER_ROLES : sport === 'NBA' ? NBA_ROLES
     : sport === 'NFL' ? [['QB', 1], ['RB', 0.9], ['WR', 1], ['WR', 0.5], ['TE', 0.7], ['K', 0.6]]
     : sport === 'NHL' ? [['C', 1], ['LW', 0.7], ['RW', 0.5], ['D', 0.4], ['G', 0.8]]
     : [['G', 1], ['G', 0.6], ['F', 0.8], ['C', 0.7]];
-  const pool = LEAGUE[sport].filter(x => x.ab !== t.ab);
+  const pool = soc ? soccerPool(sport, t.ab).map(ab => LEAGUE[sport].find(x => x.ab === ab)) : LEAGUE[sport].filter(x => x.ab !== t.ab);
   // one shared schedule per team, so teammates' game tags line up
   const sr = rng('sched' + sport + t.ab), games = [];
   let day = 1;
@@ -119,8 +124,9 @@ function buildTeam(sport, t, opp) {
   }
   roles.forEach(([pos, w], i) => {
     const name = makeName(`${sport}${t.ab}${i}`), r = rng('log' + name), base = baseStats(sport, pos, w);
-    const log = [];
-    for (const g of games) {
+    const log = [], miss = new Map();                                    // soccer: a missed game is null (not in the squad) or 0 (on the bench)
+    for (const [gi, g] of games.entries()) {
+      if (soc) { const e = soccerGame(r, pos, w, i, gi); if (e.vals) log.push({ meta: g.meta, opp: g.opp, vals: e.vals, min: e.min, sc: e.sc }); else miss.set(g.meta, e.miss); continue; }
       if (r() < (i === 1 ? 0.22 : 0.06)) continue;                       // missed game
       const vals = {};
       for (const [k, [m, cv]] of Object.entries(base)) vals[k] = Math.max(0, Math.round(normal(r, m, Math.max(0.7, m * cv))));
@@ -129,7 +135,7 @@ function buildTeam(sport, t, opp) {
       if (vals.threePointersMade != null) vals.threePointersMade = Math.min(vals.threePointersMade, Math.floor(vals.points / 3));
       log.push({ meta: g.meta, opp: g.opp, vals: combos(sport, vals), min: Math.round(clamp(normal(r, 18 + 18 * w, 4), 6, 44)) });
     }
-    PLAYERS.push({ name, sport, team: t.ab, key: t.key, pos, w, base, log });
+    PLAYERS.push({ name, sport, team: t.ab, key: t.key, pos, w, base, log, ...(soc ? { tg: games, miss } : {}) });
   });
 }
 for (const g of SCHEDULE) {
@@ -146,7 +152,7 @@ const pct = (vals, n, line, under) => { const a = vals.slice(0, n); if (!a.lengt
 const oldMeetings = (p, stat, n) => { const r = rng('h2h' + p.name + stat), [m, cv] = statBase(p, stat); return Array.from({ length: n }, () => Math.max(0, Math.round(normal(r, m, Math.max(0.7, m * cv))))); };
 function statBase(p, stat) {
   if (p.base[stat]) return p.base[stat];
-  const parts = stat === 'goals+assists' ? ['points'] : stat.split('+');
+  const parts = stat === 'goals+assists' && p.base.points ? ['points'] : stat.split('+');
   return [parts.reduce((a, k) => a + (p.base[k] ? p.base[k][0] : 0), 0), 0.3];
 }
 
@@ -188,6 +194,22 @@ for (const g of SCHEDULE) {
     }
   }
 }
+// soccer props the feed has no numbers for (passes, tackles): on the board with a line and prices, but no hit rates and no bars
+for (const g of SCHEDULE.filter(x => SOCCER[x.sport])) {
+  for (const p of PLAYERS.filter(x => x.sport === g.sport && (x.team === g.away || x.team === g.home) && (x.pos === 'M' || x.pos === 'D'))) {
+    const oppTeam = team(g.sport, p.team === g.away ? g.home : g.away);
+    for (const [stat, base] of Object.entries(SOCCER_NO_NUMBERS)) {
+      const r = rng('prop' + p.name + stat), line = stat === 'passes' ? base + 5 * Math.floor(r() * 4) : base;
+      const books = [...BOOKS].sort(() => r() - 0.5).slice(0, 2).map(b => `${b}|${american(0.5 + (r() - 0.5) * 0.1)}/${american(0.5 + (r() - 0.5) * 0.1)}`);
+      const row = { avg_l10: null, avg_l5: null, book: books[0].split('|')[0], books: books.join(','), game: g.game, game_time: g.t, hit_h2h: null, hit_l10: null,
+        hit_l20: null, hit_l30: null, hit_l5: null, hit_season: null, is_main: 1, line, opp: oppTeam.nick.toLowerCase(), player: p.name,
+        spark: null, sport: g.sport, stat, team: p.team, updated_at: UPDATED };
+      row._und = { und_h2h: null, und_l10: null, und_l20: null, und_l30: null, und_l5: null, und_season: null };
+      row._pos = p.pos;
+      ROWS.push(row);
+    }
+  }
+}
 const wkey = x => [x.game, x.player, x.stat, x.line == null ? '' : Number(x.line), x.game_time || ''].join('\u0001');
 const publicRow = (row, side) => { const { _und, _pos, ...rest } = row; return side && side !== 'over' ? { ...rest, ..._und } : rest; };
 
@@ -197,6 +219,7 @@ const watch = new Map();        // wkey -> posted item
 let failWatch = 0;              // test helper: how many of the next watchlist saves to refuse (see /__failwatch)
 let shortSeason = 0;            // test helper: when set, every game log is cut to this many games (see /__short)
 let emptyBoard = false;         // test helper: when on, the board has no props at all (see /__empty)
+let noSoccerTables = false;     // test helper: when on, every soccer table is missing, as before the soccer job has run (see /__nosoccer)
 let presets = [];
 const RECORD_SAMPLES = (() => {
   const src = ROWS.filter(r => r.is_main && r.sport === 'NBA').slice(0, 4), results = ['hit', 'miss', 'push', 'dnp'];
@@ -325,11 +348,14 @@ function detail(q) {
   if (!p) return { vals: [], meta: [], h2h: [], h2hMeta: [], prev: [], opp: null };
   const g = SCHEDULE.find(x => x.game === q.get('game'));
   const opp = g ? team(p.sport, p.team === g.away ? g.home : g.away) : null;
+  if (SOCCER[p.sport] && !p.log.some(x => x.vals[stat] != null)) return { vals: [], meta: [], h2h: [], h2hMeta: [], prev: [], opp: opp ? opp.nick.toLowerCase() : null };   // passes, tackles: no numbers
+  const sr = soccerRealDetail(p, stat, opp); if (sr) return sr;                // development: a real soccer player's games
   const vsOpp = opp ? p.log.filter(x => x.opp === opp.key) : [];
   const old = opp ? oldMeetings(p, stat, 6) : [];
   const r = rng('prev' + p.name + stat), [m, cv] = statBase(p, stat);
   // a player just back from a long absence has a season of one or two games: /__short makes everyone look like that
   const log = shortSeason > 0 ? p.log.slice(0, shortSeason) : p.log;
+  const cr = collegeRealDetail(p, stat); if (cr) return cr;                     // development: a real college player's games
   const real = realGames(p), keys = real && (REAL_STAT[p.sport] || {})[stat];   // development: this player's bars are a real player's games
   if (real && keys && real.games.length) {
     const st = x => x.gm.pl[real.gp.id].st;
@@ -438,6 +464,40 @@ const metaDay = meta => {                                          // "12/27|vs|
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 };
 const gameApi = makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNameOnce, norm });   // /api/game: see game.mjs
+const collegeApi = makeCollegeApi({ PLAYERS, LEAGUE, SCHEDULE, rng, hash, clamp, metaDay, makeNameOnce, norm, getShort: () => shortSeason });   // college tables in /api/dvp: see college.mjs
+
+const soccerApi = makeSoccerApi({ PLAYERS, SCHEDULE, rng, hash, metaDay, getShort: () => shortSeason });   // soccer tables in /api/dvp: see soccer.mjs
+
+// Development: real soccer tables, to see the soccer job's --dry output in the app and on the page.
+//   SOCCER_REAL_DIR=<folder of dvp_scx.json and dvp_scp<sport><name>.json>
+//   SOCCER_REAL_AS="cal northcott=scpuclbukayosaka"      (mock player = table key; several, separated by ";")
+// The mock player then stands in for the real one: his table is the real table and his bars are the real
+// player's games. Every other mock player keeps his made-up table.
+const SOCCER_REAL_DIR = process.env.SOCCER_REAL_DIR || '';
+const soccerFiles = new Map();
+const soccerFile = k => {
+  if (!soccerFiles.has(k)) { let v = null; try { v = JSON.parse(fs.readFileSync(path.join(SOCCER_REAL_DIR, `dvp_${k}.json`), 'utf8')); } catch {} soccerFiles.set(k, v); }
+  return soccerFiles.get(k);
+};
+const SOCCER_STANDINS = !SOCCER_REAL_DIR ? [] : (process.env.SOCCER_REAL_AS || '').split(';').filter(x => x.includes('=')).map(x => {
+  const [mock, key] = x.split('=').map(v => v.trim());
+  const p = PLAYERS.find(q => SOCCER[q.sport] && norm(q.name) === norm(mock)), table = soccerFile(norm(key));
+  if (!p || !table) { console.log(`SOCCER_REAL_AS: nothing found for "${x}"`); return null; }
+  return { p, table };
+}).filter(Boolean);
+function soccerReal(sportParam) {             // undefined = not a soccer key, no real folder, or a player without a stand-in
+  const k = norm(sportParam);
+  if (!SOCCER_REAL_DIR || !(k === 'scx' || k.startsWith('scp'))) return undefined;
+  if (k === 'scx') return soccerFile('scx') ?? undefined;
+  const s = SOCCER_STANDINS.find(q => soccerKey(q.p.sport, q.p.name) === k);
+  return s ? { ...s.table, k } : undefined;
+}
+function soccerRealDetail(p, stat, opp) {     // the stand-in's bars: the real player's games, newest first
+  const s = SOCCER_STANDINS.find(q => q.p === p); if (!s) return null;
+  const f = SOCCER_LINE[stat], vals = [], meta = [];
+  if (f) for (let i = s.table.g.length - 1; i >= 0; i--) { const g = s.table.g[i]; if (Array.isArray(g[9])) { vals.push(f(g[9])); meta.push(`${g[2]}|${g[3] === 'a' ? '@' : 'vs'}|${g[4]}`); } }
+  return { vals, meta, h2h: [], h2hMeta: [], prev: [], opp: opp ? opp.nick.toLowerCase() : null };
+}
 
 // Development: real game tables for one mock player, to see a job's --dry output in the app and on the page.
 //   GAME_REAL_DIR=<folder of gm_*.json and gp_*.json>  GAME_REAL_AS="dane sterling=lane hutson;avery northcott=jalen duren"
@@ -457,6 +517,54 @@ function realGames(p) {   // the real player's table and those of his games that
   const sp = p.sport.toLowerCase(), gp = realFile(`gp_${sp}${to}`); if (!gp) return null;
   const games = gp.g.map(r => ({ r, gm: realFile(`gm_${sp}${String(r[0]).toLowerCase()}`) })).filter(x => x.gm && x.gm.pl[gp.id]).reverse();
   return { gp, games, tag: x => `${x.r[2]}|${x.gm.pl[gp.id].side === 'h' ? 'vs' : '@'}|${x.gm.pl[gp.id].side === 'h' ? x.r[3] : x.r[4]}` };
+}
+// Development: real college tables, to see the college job's --dry output in the app and on the page.
+//   COLLEGE_REAL_DIR=<folder of dvp_cbx.json and dvp_cbt<team key>.json>
+//   COLLEGE_REAL_AS="hale brannock=malik mack@providencefriars"      (several, separated by ";")
+// The mock player then stands in for the real one: his bars are the real player's games, the mock game's two team
+// names lead to the real player's team and to that team's next opponent, and the real player's row in the team
+// table carries the mock player's name, so the app and the page find him.
+const COLLEGE_REAL_DIR = process.env.COLLEGE_REAL_DIR || '';
+const collegeFiles = new Map();
+const collegeFile = k => {
+  if (!collegeFiles.has(k)) { let v = null; try { v = JSON.parse(fs.readFileSync(path.join(COLLEGE_REAL_DIR, `dvp_${k}.json`), 'utf8')); } catch {} collegeFiles.set(k, v); }
+  return collegeFiles.get(k);
+};
+const COLLEGE_LINE = { points: l => l[1], rebounds: l => l[2], assists: l => l[3], threePointersMade: l => l[4], turnovers: l => l[7],
+  'points+rebounds+assists': l => l[1] + l[2] + l[3], 'points+rebounds': l => l[1] + l[2], 'points+assists': l => l[1] + l[3], 'rebounds+assists': l => l[2] + l[3] };
+const COLLEGE_STANDINS = !COLLEGE_REAL_DIR ? [] : (process.env.COLLEGE_REAL_AS || '').split(';').filter(x => x.includes('=') && x.includes('@')).map(x => {
+  const [mock, rest] = x.split('='), [real, key] = rest.split('@');
+  const p = PLAYERS.find(q => q.sport === 'NCAAB' && norm(q.name) === norm(mock)), table = collegeFile('cbt' + norm(key));
+  const row = table && (table.pl || []).find(r => norm(r[1]) === norm(real));
+  const g = p && SCHEDULE.find(q => q.sport === 'NCAAB' && (q.away === p.team || q.home === p.team));
+  if (!p || !row || !g) { console.log(`COLLEGE_REAL_AS: nothing found for "${x}"`); return null; }
+  const last = [...table.g].reverse().find(r => r[4]);
+  return { p, key: table.k, pid: row[0], oppKey: table.next && table.next[3] ? table.next[3] : last ? last[4] : '',
+    ownName: team('NCAAB', p.team).name, oppName: team('NCAAB', p.team === g.away ? g.home : g.away).name };
+}).filter(Boolean);
+function collegeReal(sportParam) {            // undefined = not a college key or no real folder; null = no such table
+  const k = norm(sportParam);
+  if (!COLLEGE_REAL_DIR || !(k === 'cbx' || k.startsWith('cbt'))) return undefined;
+  const t = collegeFile(k); if (!t) return null;
+  if (k === 'cbx') {
+    // the mock's team names lead to the stand-ins' real teams. A real team that happens to have the same name
+    // as a mock team (Cornell Big Red is one) steps aside, or it would be found first.
+    const alias = { ...t.alias }, teams = { ...t.teams };
+    for (const s of COLLEGE_STANDINS) for (const [name, key] of [[s.ownName, s.key], [s.oppName, s.oppKey]]) {
+      if (!key) continue;
+      if (norm(name) !== key) delete teams[norm(name)];
+      alias[norm(name)] = key;
+    }
+    return { ...t, teams, alias };
+  }
+  const mine = COLLEGE_STANDINS.filter(s => 'cbt' + s.key === k); if (!mine.length) return t;
+  return { ...t, pl: t.pl.map(r => { const s = mine.find(q => q.pid === r[0]); if (!s) return r; const c = [...r], w = s.p.name.split(' '); c[1] = s.p.name; c[2] = w[0][0] + '. ' + w.slice(1).join(' '); return c; }) };
+}
+function collegeRealDetail(p, stat) {         // the stand-in's bars: the real player's games, newest first
+  const s = COLLEGE_STANDINS.find(q => q.p === p); if (!s) return null;
+  const t = collegeFile('cbt' + s.key), lines = t.log[s.pid] || [], f = COLLEGE_LINE[stat], vals = [], meta = [];
+  for (let i = t.g.length - 1; i >= 0; i--) if (Array.isArray(lines[i])) { vals.push(f ? f(lines[i]) : 0); meta.push(`${t.g[i][2]}|${t.g[i][3] === 'a' ? '@' : 'vs'}|${t.g[i][5]}`); }
+  return { vals, meta, h2h: [], h2hMeta: [], prev: [], opp: null };
 }
 function realGameAnswer(q) {
   if (!GAME_REAL_DIR) return null;
@@ -624,6 +732,10 @@ const server = http.createServer(async (req, res) => {
     shortSeason = Math.max(0, Math.floor(Number(q.get('n')) || 0));
     return send(res, 200, { ok: true, note: shortSeason ? `every game log is cut to ${shortSeason} game(s) (test helper)` : 'game logs are back to full length (test helper)' });
   }
+  if (route === '/__nosoccer') {
+    noSoccerTables = q.get('on') !== '0';
+    return send(res, 200, { ok: true, note: noSoccerTables ? 'the soccer tables are missing (test helper)' : 'the soccer tables are back (test helper)' });
+  }
   if (route === '/__empty') {
     emptyBoard = q.get('on') !== '0';
     return send(res, 200, { ok: true, note: emptyBoard ? 'the board has no props (test helper)' : 'the board is back (test helper)' });
@@ -666,7 +778,11 @@ const server = http.createServer(async (req, res) => {
     case '/api/nbacard': return send(res, 200, nbaCard(q));
     case '/api/zones': return send(res, 200, norm(q.get('player')).startsWith('nhl') || norm(q.get('opp')).startsWith('nhl') ? nhlZones(q) : zones(q));
     case '/api/lineup': return send(res, 200, lineup(q));
-    case '/api/dvp': return send(res, 200, { dvp: norm(q.get('sport')) === 'nhlx' ? realTable('dvp_nhlx') ?? NHL_LEAGUE.league : DVP[q.get('sport')] ?? null });
+    case '/api/dvp': {
+      const sp = q.get('sport'), real = collegeReal(sp), cb = real !== undefined ? real : collegeApi(sp);   // cbx and cbt<team>: the college tables
+      const sr = soccerReal(sp), sc0 = sr !== undefined ? sr : soccerApi(sp), sc = noSoccerTables && sc0 !== undefined ? null : sc0;                               // scx and scp<sport><player>: the soccer tables
+      return send(res, 200, { dvp: norm(sp) === 'nhlx' ? realTable('dvp_nhlx') ?? NHL_LEAGUE.league : cb !== undefined ? cb : sc !== undefined ? sc : DVP[sp] ?? null });
+    }
     case '/api/grouppicks': {
       const picks = {};
       ROWS.filter(r => r.is_main && (!q.get('sport') || r.sport === q.get('sport'))).slice(0, 2)

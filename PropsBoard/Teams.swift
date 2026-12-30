@@ -2,7 +2,7 @@ import Foundation
 
 /// Static league and team tables, ported from the web board.
 enum Teams {
-    static let tabOrder = ["NBA", "NFL", "NCAAB", "NHL", "WNBA", "WNCAAB"]
+    static let tabOrder = ["NBA", "NFL", "NCAAB", "NHL", "UCL", "MLS", "WNBA", "WNCAAB"]
     static let basketball: Set<String> = ["NBA", "WNBA", "NCAAB", "WNCAAB"]
 
     static func sportName(_ sport: String) -> String {
@@ -15,6 +15,10 @@ enum Teams {
             return URL(string: "https://a.espncdn.com/i/teamlogos/leagues/500/\(sport.lowercased()).png")
         case "NCAAB", "WNCAAB", "NCAAFB":
             return URL(string: "https://a.espncdn.com/i/espn/misc_logos/500/ncaa.png")
+        case "UCL":
+            return URL(string: "https://a.espncdn.com/i/leaguelogos/soccer/500/2.png")
+        case "MLS":
+            return URL(string: "https://a.espncdn.com/i/leaguelogos/soccer/500/19.png")
         default:
             return nil
         }
@@ -45,6 +49,7 @@ enum Teams {
 
     static let positions: [String: [String]] = [
         "NBA": ["G", "F", "C"], "WNBA": ["G", "F", "C"], "WNCAAB": ["G", "F", "C"],
+        "UCL": ["G", "D", "M", "F"], "MLS": ["G", "D", "M", "F"],
     ]
 
     private static let espnLeague = ["NBA": "nba", "NFL": "nfl", "NHL": "nhl", "WNBA": "wnba"]

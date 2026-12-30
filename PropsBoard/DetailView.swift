@@ -16,6 +16,8 @@ struct DetailView: View {
     @State private var showFilters = false
     @State private var showMatchup = false
     @State private var gamePage: GameRoute?
+    /// a college Team page, opened from the team name at the top of the card
+    @State private var collegeTeam: CollegeTeamRoute?
     /// bars already asked about that turned out to have no game page: they keep the small bubble
     @State private var noGamePage: Set<String> = []
     @State private var gameTask: Task<Void, Never>?
@@ -37,7 +39,7 @@ struct DetailView: View {
         let all = m.props(orElse: siblings)
         let unique = (all.contains { $0.stat == m.row.stat } ? all : [m.row] + all).filter { seen.insert($0.stat).inserted }
         return unique.sorted { a, b in
-            let ra = Fmt.statRank(a.stat), rb = Fmt.statRank(b.stat)
+            let ra = Fmt.statSortKey(a.stat, sport: m.row.sport), rb = Fmt.statSortKey(b.stat, sport: m.row.sport)
             return ra != rb ? ra < rb : Fmt.prettyStat(a.stat) < Fmt.prettyStat(b.stat)
         }
     }
@@ -66,6 +68,8 @@ struct DetailView: View {
         ScrollView {
             VStack(spacing: 12) {
                 StatisticsCard(m: m, siblings: siblings, onMatchup: { showMatchup = true }, onGame: { openGame($0, bar: $1) })
+                CollegeFilterCard(m: m)
+                SoccerFilterCard(m: m)
                 FormCard(m: m)
                 if m.row.sport == "NHL", let h = m.hockey {
                     HockeyShotChartCard(h: h, m: m, name: m.displayName)
@@ -108,8 +112,10 @@ struct DetailView: View {
         }
         .task { await m.load() }
         .navigationDestination(isPresented: $showMatchup) {
-            if let h = m.hockey { HockeyMatchupPage(m: m, h: h) }
+            if m.row.sport == "NCAAB", let c = m.college { CollegeMatchupPage(m: m, c: c) }
+            else if let h = m.hockey { HockeyMatchupPage(m: m, h: h) }
         }
+        .navigationDestination(item: $collegeTeam) { CollegeTeamPage(key: $0.key) }
         .navigationDestination(item: $gamePage) { GamePage(model: $0.model) }
         .sheet(isPresented: $showTeamInfo) { TeamInfoSheet(m: m) }
         .sheet(isPresented: $showFilters) { GameFiltersSheet(m: m) }
@@ -129,7 +135,7 @@ struct DetailView: View {
             VStack(spacing: 2) {
                 PlayerBadge(name: m.row.player, size: 50)
                     .overlay(alignment: .bottomTrailing) {
-                        if let logo = ref.logo(for: m.row) {
+                        if let logo = ref.logo(for: m.row) ?? m.soccer?.club?.logoURL {
                             LogoView(url: logo, size: 20)
                                 .padding(2)
                                 .background(Theme.panel, in: Circle())
@@ -156,7 +162,26 @@ struct DetailView: View {
                     .foregroundStyle(Theme.mute)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                if !gameLine.isEmpty {
+                if m.row.sport == "NCAAB", let c = m.college, !c.ownShort.isEmpty {
+                    // the team's name opens its Team page
+                    HStack(spacing: 4) {
+                        Button { collegeTeam = CollegeTeamRoute(key: c.ownKey) } label: {
+                            HStack(spacing: 2) {
+                                Text(c.ownShort).fontWeight(.semibold)
+                                Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                            }
+                            .foregroundStyle(Theme.accent)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(c.ownName). Opens the team page.")
+                        .accessibilityIdentifier("college.team.link")
+                        Text([m.row.matchupText, Fmt.gameTime(m.row.gameTime)].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .foregroundStyle(Theme.mute)
+                    }
+                    .font(.system(size: 12))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                } else if !gameLine.isEmpty {
                     Text(gameLine)
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.mute)
@@ -176,7 +201,7 @@ struct DetailView: View {
                 .padding(.horizontal, 14)
 
             if statTabs.count > 1 {
-                UnderlineTabs(tabs: statTabs.map { TextTab(id: $0.stat, title: Fmt.shortStat($0.stat), spoken: Fmt.prettyStat($0.stat)) },
+                UnderlineTabs(tabs: statTabs.map { TextTab(id: $0.stat, title: Fmt.shortStat($0.stat, sport: m.row.sport), spoken: Fmt.prettyStat($0.stat)) },
                               selection: m.row.stat) { stat in
                     // a stat opens on its regular line; the alternates are one tap away on the card
                     let all = m.props(orElse: siblings)
@@ -302,7 +327,7 @@ struct StatisticsCard: View {
             }
             if m.filtersActive {
                 HStack {
-                    Text("Game filters on: \(m.baseGames.count) of \(m.data.games.count) games this season.")
+                    Text("Game filters on: \(m.baseGames.count) of \(Fmt.games(m.data.games.count)) this season.")
                         .font(.system(size: 12))
                         .foregroundStyle(Theme.mute)
                     Spacer(minLength: 8)
@@ -381,7 +406,13 @@ struct StatisticsCard: View {
     /// The window that is selected: its hit rate on the left, the average and median on the right,
     /// and for an NHL skater the Matchup tile at the far right.
     private var headline: some View {
-        let tile = m.row.sport == "NHL" ? m.hockey.map { HockeyMatchupTile(m: m, h: $0, action: onMatchup) } : nil
+        let tile: AnyView? = {
+            if m.row.sport == "NHL", let h = m.hockey { return AnyView(HockeyMatchupTile(m: m, h: h, action: onMatchup)) }
+            if m.row.sport == "NCAAB", let c = m.college, c.tileGrade(prop: m.row.stat, over: m.side == .over) != nil {
+                return AnyView(CollegeMatchupTile(m: m, c: c, action: onMatchup))
+            }
+            return nil
+        }()
         return HStack(alignment: tile == nil ? .lastTextBaseline : .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("\(m.shortLabel(m.window)) Hit Rate")
@@ -395,7 +426,7 @@ struct StatisticsCard: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
-            if tile != nil {
+            if tile != nil || posRank != nil {
                 // on a narrow phone the two numbers stack, so the tile never crowds them
                 ViewThatFits(in: .horizontal) {
                     averageAndMedian(stacked: false)
@@ -408,9 +439,14 @@ struct StatisticsCard: View {
         }
     }
 
+    /// A college player's rank among the players of his position in the prop's stat.
+    private var posRank: (rank: Int, of: Int)? {
+        m.row.sport == "NCAAB" ? m.college?.posRank(prop: m.row.stat) : nil
+    }
+
     private func averageAndMedian(stacked: Bool) -> some View {
         let layout = stacked ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 2)) : AnyLayout(HStackLayout(spacing: 5))
-        return layout {
+        let core = layout {
             avgMed
             if !stacked { Text("·").foregroundStyle(Theme.mute) }
             med
@@ -420,6 +456,10 @@ struct StatisticsCard: View {
         .fixedSize()
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Average \(m.average.map { Fmt.f1($0) } ?? "none"), median \(m.median.map { Fmt.num($0) } ?? "none")")
+        return VStack(alignment: .trailing, spacing: 2) {
+            core
+            if let r = posRank, let pos = m.college?.pos { CollegePosRank(rank: r.rank, total: r.of, pos: pos) }
+        }
     }
 
     private var avgMed: some View {
@@ -475,7 +515,7 @@ struct StatisticsCard: View {
         let season = m.shortLabel("Season")
         var s = n == 1 ? "Only 1 game this season, so L5 through \(season) all come from that one game."
                        : "Only \(n) games this season, so L5 through \(season) all come from those \(n) games."
-        if !m.data.prev.isEmpty { s += " Last season's \(m.data.prev.count) games are under \(m.shortLabel("Prev"))." }
+        if !m.data.prev.isEmpty { s += m.data.prev.count == 1 ? " Last season's 1 game is under \(m.shortLabel("Prev"))." : " Last season's \(m.data.prev.count) games are under \(m.shortLabel("Prev"))." }
         return s
     }
 
@@ -728,9 +768,17 @@ struct GameFiltersCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            PillSegmented(options: [PillOption(value: "", title: "All Games"), PillOption(value: "Home", title: "Home"), PillOption(value: "Away", title: "Away")],
-                          selection: $m.homeAway)
-            if m.isBasketball && m.card != nil {
+            if m.soccerAdapter {
+                // soccer: Venue, Competition and the Stat Filter
+                SoccerFilterControls(m: m)
+            } else if m.collegeAdapter {
+                // college: the same chips as the "Filter By" card, all of them
+                CollegeChipFlow(m: m, all: true)
+            } else {
+                PillSegmented(options: [PillOption(value: "", title: "All Games"), PillOption(value: "Home", title: "Home"), PillOption(value: "Away", title: "Away")],
+                              selection: $m.homeAway)
+            }
+            if m.isBasketball && m.card != nil && !m.collegeAdapter {
                 Toggle("Back-to-Back Only", isOn: $m.b2bOnly)
                     .font(.system(size: 14))
                     .foregroundStyle(Theme.text)
@@ -769,7 +817,8 @@ struct GameFiltersCard: View {
                 }
             }
             HStack {
-                Text(m.filtersActive ? "Showing \(m.baseGames.count) of \(m.data.games.count) games this season." : "Showing all \(m.data.games.count) games this season.")
+                Text(m.filtersActive ? "Showing \(m.baseGames.count) of \(Fmt.games(m.data.games.count)) this season."
+                     : m.data.games.count == 1 ? "Showing the only game this season." : "Showing all \(m.data.games.count) games this season.")
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.mute)
                 Spacer()
@@ -893,7 +942,7 @@ struct FormCard: View {
     /// "the Cavaliers", or the school's own name for college games.
     private var opponent: String {
         let p = m.row
-        if p.sport == "NCAAB" || p.sport == "WNCAAB" { return p.opponentName }
+        if p.sport == "NCAAB" || p.sport == "WNCAAB" || Soccer.isSport(p.sport) { return p.opponentName }
         let nick = p.opp.trimmingCharacters(in: .whitespaces)
         guard let initial = nick.first else { return "this opponent" }
         return "the " + (nick.lowercased() == "blazers" ? "Trail Blazers" : initial.uppercased() + nick.dropFirst())

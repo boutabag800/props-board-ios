@@ -14,6 +14,16 @@ final class DetailModel: ObservableObject {
     /// The hockey cards' data: nil for other sports, goalies and skaters without a table.
     @Published private(set) var hockey: HockeyContext?
     private var hockeyKey = ""
+    /// The college basketball tables for this player and game: nil for other sports and when the job has not posted them.
+    @Published private(set) var college: CollegeContext?
+    private var collegeKey = ""
+    /// The player's soccer table (Champions League and MLS): nil for other sports and when the job has not posted it.
+    @Published private(set) var soccer: SoccerPlayer?
+    private var soccerKey = ""
+    /// True while `card` is the one built from the soccer table.
+    @Published private(set) var soccerAdapter = false
+    /// True while `card` is the one built from the team table (and not the NBA route's answer).
+    @Published private(set) var collegeAdapter = false
     @Published private(set) var lineups: [LineupTeam?] = []
     /// Every prop the board has for this player in this game: each stat, and each line of it.
     @Published private(set) var family: [Prop] = []
@@ -30,6 +40,14 @@ final class DetailModel: ObservableObject {
     @Published var minMinutes = "" { didSet { selected = nil } }
     @Published var dvpTier = "" { didSet { selected = nil } }
     @Published var without = "" { didSet { selected = nil } }
+    /// college only: the DRank and Attempts chips
+    @Published var drank = false { didSet { selected = nil } }
+    @Published var attempts = false { didSet { selected = nil } }
+    /// soccer only: the competition (its slug), and the Stat Filter with its range (nil = the smallest or largest number)
+    @Published var scComp = "" { didSet { selected = nil } }
+    @Published var scStat = "" { didSet { selected = nil } }
+    @Published var scFrom: Int? { didSet { selected = nil } }
+    @Published var scTo: Int? { didSet { selected = nil } }
 
     @Published var trend = "minutes"
 
@@ -58,6 +76,8 @@ final class DetailModel: ObservableObject {
 
     /// G, F or C: from the player card when it has loaded, else from the defence tables.
     var position: String? {
+        if row.sport == "NCAAB", let p = college?.pos { return p }
+        if Soccer.isSport(row.sport), let p = soccer?.pos, !p.isEmpty { return p }
         if let p = card.flatMap({ DetailModel.posMap[$0.pos.uppercased()] }) { return p }
         return RefData.shared.position(of: row.player, sport: row.sport)
     }
@@ -92,8 +112,8 @@ final class DetailModel: ObservableObject {
     /// "2026" for 2026-27, "2025" for the one before.
     func shortLabel(_ key: String) -> String {
         switch key {
-        case "Season": return Fmt.seasonYear(row.sport)
-        case "Prev": return Fmt.seasonYear(row.sport, back: 1)
+        case "Season": return soccerSeason(back: false) ?? Fmt.seasonYear(row.sport)
+        case "Prev": return soccerSeason(back: true) ?? Fmt.seasonYear(row.sport, back: 1)
         default: return key
         }
     }
@@ -123,7 +143,7 @@ final class DetailModel: ObservableObject {
         guard p.id != row.id else { return }
         row = p
         side = newSide
-        data = DetailData(); history = []; opp = OppStatResponse(); card = nil; zones = nil
+        data = DetailData(); history = []; opp = OppStatResponse(); card = nil; zones = nil; collegeAdapter = false; soccerAdapter = false
         loaded = false
         triedNames = []   // the proper name carries over: same player, another stat
         if !keepFilters { clearFilters() }
@@ -180,6 +200,8 @@ final class DetailModel: ObservableObject {
             Task { [weak self] in
                 guard var c = try? await API.shared.nbaCard(p) else { return }
                 guard let self, mine == self.token else { return }
+                // a college card is built from the team table: the route that knows only a few players does not replace it
+                if self.collegeAdapter { return }
                 // the team list includes the player himself, under the stats feed's spelling
                 let own = c.mates.first { Fmt.norm($0.player) == Fmt.norm(p.player) }?.player
                 c.mates = c.mates.filter { Fmt.norm($0.player) != Fmt.norm(p.player) }
@@ -187,6 +209,12 @@ final class DetailModel: ObservableObject {
                 if let own, own != p.player { self.properName = own }
                 await self.fillHistory(p, mine)
             }
+        }
+        if p.sport == "NCAAB" {
+            Task { [weak self] in await self?.loadCollege(p, mine) }
+        }
+        if Soccer.isSport(p.sport) {
+            Task { [weak self] in await self?.loadSoccer(p, mine) }
         }
         if p.sport == "NHL" {
             Task { [weak self] in
@@ -230,6 +258,69 @@ final class DetailModel: ObservableObject {
         if ctx == nil { hockeyKey = "" }
     }
 
+    /// The soccer table belongs to a player, not to a stat or a line, so it is loaded once and kept while the user
+    /// moves between that player's props. The card the Recent Trends and Games Played cards read is rebuilt for
+    /// each stat, from the player's own game tags.
+    private func loadSoccer(_ p: Prop, _ mine: Int) async {
+        let key = Soccer.tableKey(sport: p.sport, name: p.player)
+        if key != soccerKey {
+            soccerKey = key
+            soccer = nil
+            soccerAdapter = false
+            let table: SoccerPlayer? = try? await API.shared.soccerTable(key)
+            guard soccerKey == key else { return }
+            soccer = table
+            if table == nil { soccerKey = "" }   // missing or failed: ask again the next time
+        }
+        applySoccer(mine)
+    }
+
+    /// Builds `card` from the player's table. With no table nothing changes: the card is the plain one.
+    private func applySoccer(_ mine: Int) {
+        guard mine == token, loaded, Soccer.isSport(row.sport), let pl = soccer else { return }
+        card = Soccer.adapter(player: pl, ownTags: data.games.map(\.meta))
+        soccerAdapter = true
+    }
+
+    /// The window labels of the two seasons, as the table writes them ("26/27", "2026").
+    private func soccerSeason(back: Bool) -> String? {
+        guard Soccer.isSport(row.sport), let s = soccer else { return nil }
+        let label = back ? s.pn : s.sn
+        return label.isEmpty ? nil : label
+    }
+
+    /// The college tables belong to a player and a game, not to a stat or a line, so they are loaded once and
+    /// kept while the user moves between that player's props. The card the NBA cards read is rebuilt for each
+    /// stat, from the player's own game tags.
+    private func loadCollege(_ p: Prop, _ mine: Int) async {
+        let key = Fmt.norm(p.player) + "|" + p.game
+        if key != collegeKey {
+            collegeKey = key
+            college = nil
+            collegeAdapter = false
+            await RefData.shared.ensureCollege()
+            guard let index = RefData.shared.collegeIndex else {
+                if collegeKey == key { collegeKey = "" }   // try again the next time
+                return
+            }
+            let ctx = await CollegeContext.build(prop: p, index: index)
+            guard collegeKey == key else { return }
+            college = ctx
+            if ctx == nil { collegeKey = "" }
+        }
+        applyCollege(mine)
+    }
+
+    /// Builds `card` from the team table, when the player is in it. When the tables are missing or he is not in
+    /// them, nothing changes: the card stays what the NBA route made of it.
+    private func applyCollege(_ mine: Int) {
+        guard mine == token, loaded, row.sport == "NCAAB", let c = college, let team = c.own, let pl = c.player else { return }
+        card = College.adapter(team: team, player: pl, ownTags: data.games.map(\.meta), statKey: College.statKey(prop: row.stat))
+        collegeAdapter = true
+        // the table's own spelling of the name, when the app has none yet
+        if properName == nil, pl.name != row.player, Fmt.norm(pl.name) == Fmt.norm(row.player) { properName = pl.name }
+    }
+
     /// The board takes its names from the sportsbook feed, which flattens capitals ("Donte
     /// Divincenzo", "Connor Mcdavid"). The backend keeps last season under the stats feed's spelling
     /// ("Donte DiVincenzo"), so a lookup by the board name comes back with no last season. When
@@ -255,6 +346,8 @@ final class DetailModel: ObservableObject {
             if alt.games.count > merged.games.count { merged.games = alt.games }
             data = merged
             if properName == nil, !alt.prev.isEmpty || !alt.games.isEmpty { properName = name }
+            if collegeAdapter { applyCollege(mine) }
+            if soccerAdapter { applySoccer(mine) }
         }
     }
 
@@ -270,16 +363,19 @@ final class DetailModel: ObservableObject {
     // MARK: Game filters
 
     var filtersActive: Bool {
-        !homeAway.isEmpty || b2bOnly || Double(minMinutes) != nil || !dvpTier.isEmpty || !without.isEmpty
+        !homeAway.isEmpty || b2bOnly || Double(minMinutes) != nil || !dvpTier.isEmpty || !without.isEmpty || drank || attempts
+            || !scComp.isEmpty || soccerFilter.rangeOn
     }
 
     func clearFilters() {
-        homeAway = ""; b2bOnly = false; minMinutes = ""; dvpTier = ""; without = ""
+        homeAway = ""; b2bOnly = false; minMinutes = ""; dvpTier = ""; without = ""; drank = false; attempts = false
+        scComp = ""; scStat = ""; scFrom = nil; scTo = nil
     }
 
     /// How many game filters are switched on.
     var filterCount: Int {
-        [!homeAway.isEmpty, b2bOnly, Double(minMinutes) != nil, !dvpTier.isEmpty, !without.isEmpty].filter { $0 }.count
+        [!homeAway.isEmpty, b2bOnly, Double(minMinutes) != nil, !dvpTier.isEmpty, !without.isEmpty, drank, attempts].filter { $0 }.count
+            + [!scComp.isEmpty, soccerFilter.rangeOn].filter { $0 }.count
     }
 
     /// Game filters need a game log that says where and against whom each game was played.
@@ -296,6 +392,18 @@ final class DetailModel: ObservableObject {
     /// This season's games after the filters above.
     var baseGames: [GameVal] {
         guard filtersActive else { return data.games }
+        // a soccer card: the games are matched to the player's table by their date
+        if soccerAdapter, let pl = soccer {
+            let tags = Soccer.tags(player: pl, ownTags: data.games.map(\.meta)), f = soccerFilter
+            return data.games.filter { Soccer.passes($0, player: pl, tags: tags, filter: f) }
+        }
+        // a college card: the games are matched to the team's table by their date
+        if collegeAdapter, let c = college {
+            let min = Double(minMinutes), tags = c.tags(ownTags: data.games.map(\.meta))
+            return data.games.filter {
+                c.passes($0, tags: tags, stat: row.stat, venue: homeAway, without: without, minimum: min, third: dvpTier, drank: drank, attempts: attempts)
+            }
+        }
         var minutes: [String: Double] = [:]
         for g in card?.extra["minutes"]?.games ?? [] { minutes[g.meta] = g.value }
         var dates = Set(data.games.map(\.date))
@@ -363,8 +471,8 @@ final class DetailModel: ObservableObject {
 
     func label(_ key: String) -> String {
         switch key {
-        case "Season": return Fmt.seasonLabel(row.sport)
-        case "Prev": return Fmt.seasonLabel(row.sport, back: 1)
+        case "Season": return soccerSeason(back: false) ?? Fmt.seasonLabel(row.sport)
+        case "Prev": return soccerSeason(back: true) ?? Fmt.seasonLabel(row.sport, back: 1)
         default: return key
         }
     }
@@ -427,6 +535,14 @@ final class DetailModel: ObservableObject {
     /// Team game dates this season (any date at least four players on the roster logged a game),
     /// each marked with whether this player played. Oldest first.
     var teamGames: [(date: String, played: Bool)] {
+        // soccer: every competitive game of his club this season, and "played" is his own line in it
+        if soccerAdapter, let pl = soccer { return Soccer.teamGames(pl) }
+        // college: the team's games are those of its table that have a box score, and "played" is his own line
+        // in that game (two games can share a day, so days are not compared)
+        if collegeAdapter, let c = college, let team = c.own, let pl = c.player {
+            let entries = team.entries(of: pl), boxed = team.boxed
+            return team.games.indices.filter { boxed[$0] }.map { (team.games[$0].label, entries[$0].played) }
+        }
         guard let card, !card.mates.isEmpty else { return [] }
         let mine = Set(data.games.map(\.date))
         var counts: [String: Int] = [:]
@@ -471,6 +587,13 @@ final class DetailModel: ObservableObject {
         return Array(out.sorted { $0.pct > $1.pct }.prefix(7))
     }
 
+    /// Games of the team's schedule that are still to come, when the college table says.
+    var scheduledLeft: Int? {
+        if soccerAdapter, let pl = soccer { return pl.left }
+        guard collegeAdapter, let t = college?.own, t.scheduled > 0 else { return nil }
+        return max(t.scheduled - t.games.count, 0)
+    }
+
     var hitGameCount: Int { data.games.filter { wins($0.value) }.count }
 
     struct OutSplit: Identifiable {
@@ -481,18 +604,23 @@ final class DetailModel: ObservableObject {
         let gamesWithout: Int
     }
 
-    /// For teammates currently listed as out: this player's average with and without them.
+    /// For teammates currently listed as out: this player's average with and without them. For a college card
+    /// the teammates are the team's missing regulars (no injury report exists).
     var outSplits: [OutSplit] {
         guard let card else { return [] }
+        func split(_ name: String) -> OutSplit? {
+            guard let mate = card.mates.first(where: { Fmt.norm($0.player) == Fmt.norm(name) }) else { return nil }
+            let played = Set(mate.games.map(\.meta))
+            let with = data.games.filter { played.contains($0.meta) }.map(\.value)
+            let without = data.games.filter { !played.contains($0.meta) }.map(\.value)
+            guard with.count >= 3, without.count >= 3 else { return nil }
+            return OutSplit(id: name, player: name, with: Fmt.mean(with), without: Fmt.mean(without), gamesWithout: without.count)
+        }
+        if collegeAdapter, let c = college { return c.missingMates.compactMap { split($0.name) } }
         var out: [OutSplit] = []
         for team in RefData.shared.injuries(for: row) {
             for inj in team.injuries where inj.status.lowercased().contains("out") {
-                guard let mate = card.mates.first(where: { Fmt.norm($0.player) == Fmt.norm(inj.name) }) else { continue }
-                let played = Set(mate.games.map(\.meta))
-                let with = data.games.filter { played.contains($0.meta) }.map(\.value)
-                let without = data.games.filter { !played.contains($0.meta) }.map(\.value)
-                guard with.count >= 3, without.count >= 3 else { continue }
-                out.append(OutSplit(id: inj.name, player: inj.name, with: Fmt.mean(with), without: Fmt.mean(without), gamesWithout: without.count))
+                if let s = split(inj.name) { out.append(s) }
             }
         }
         return out

@@ -108,7 +108,7 @@ final class BoardModel: ObservableObject {
             list = meta.statsBySport[filters.sport] ?? []
         }
         return list.sorted {
-            let a = Fmt.statRank($0), b = Fmt.statRank($1)
+            let a = Fmt.statSortKey($0, sport: filters.sport), b = Fmt.statSortKey($1, sport: filters.sport)
             return a != b ? a < b : Fmt.prettyStat($0) < Fmt.prettyStat($1)
         }
     }
@@ -275,6 +275,7 @@ final class BoardModel: ObservableObject {
         if let picks = try? await API.shared.groupPicks(sport: sport) { groupPicks = picks }
         let before = RefData.shared.dvp.count
         for s in Set(rows.map(\.sport)) { await RefData.shared.ensureDvP(s) }
+        if rows.contains(where: { Soccer.isSport($0.sport) }) { await RefData.shared.ensureSoccer() }
         if sort == "dvp", RefData.shared.dvp.count != before { rows = sorted(rows) }
     }
 

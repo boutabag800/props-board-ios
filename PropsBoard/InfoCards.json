@@ -642,6 +642,311 @@
         }
       ],
       "foot": "From the leagues' play-by-play and box scores."
+    },
+    {
+      "key": "cbFilter",
+      "title": "Filter By",
+      "sections": [
+        {
+          "h": "Filter By",
+          "t": "One-tap filters for the games on this card. Turn a chip on and the bars, the hit rates and the averages count only the games that pass it. With several chips on, a game has to pass all of them."
+        },
+        {
+          "h": "The Chips",
+          "t": "Each chip compares {last}'s earlier games with tonight's.",
+          "l": [
+            {
+              "m": "dot",
+              "c": "mute",
+              "t": "w/o: only the games that teammate missed"
+            },
+            {
+              "m": "dot",
+              "c": "mute",
+              "t": "Home or Away: only games at the same kind of venue as tonight's"
+            },
+            {
+              "m": "dot",
+              "c": "mute",
+              "t": "DvP: only games against defenses in the same third of Division I as {opp} against {group} in {stat}"
+            },
+            {
+              "m": "dot",
+              "c": "mute",
+              "t": "DRank: the same, by the defense's rank against everyone"
+            },
+            {
+              "m": "dot",
+              "c": "mute",
+              "t": "Minutes: only games with at least {last}'s average minutes"
+            },
+            {
+              "m": "dot",
+              "c": "mute",
+              "t": "FGA or 3PTA: only games with at least {last}'s average attempts"
+            }
+          ]
+        },
+        {
+          "h": "Rank Colors",
+          "t": "The rank on DvP and DRank is {opp}'s place among Division I defenses in {stat}. Rank 1 allows the least.",
+          "l": [
+            {
+              "m": "dot",
+              "c": "good",
+              "t": "Soft third: allows a lot"
+            },
+            {
+              "m": "dot",
+              "c": "bad",
+              "t": "Tough third: allows little"
+            }
+          ]
+        },
+        {
+          "h": "What Is Not Filtered",
+          "t": "H2H and last season always show every game."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A season average hides the nights that look like tonight. Filters show what {last} did on those nights, and how few of them there may be."
+        }
+      ]
+    },
+    {
+      "key": "cbMatchup",
+      "title": "Matchup Overview",
+      "sections": [
+        {
+          "h": "Matchup Overview",
+          "t": "{player}'s season average next to what {opp} allows per game in the same stat. Every number is from this season."
+        },
+        {
+          "h": "Matchup Favorability",
+          "t": "One bar per stat. The rank is {opp}'s place among Division I defenses in what it allows to {group}; rank 1 allows the least. A longer bar is a softer defense.",
+          "l": [
+            {
+              "m": "bar",
+              "w": 0.85,
+              "c": "good",
+              "t": "Soft third: allows a lot"
+            },
+            {
+              "m": "bar",
+              "w": 0.5,
+              "c": "mute",
+              "t": "Middle third"
+            },
+            {
+              "m": "bar",
+              "w": 0.15,
+              "c": "bad",
+              "t": "Tough third: allows little"
+            }
+          ]
+        },
+        {
+          "h": "The Letter",
+          "t": "The letter on the card's Matchup button grades this matchup for the side on screen, from {opp}'s rank against {group} in {stat}. For an Under the scale is turned around."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A line is set for an ordinary opponent. A defense far from ordinary in this stat is a reason tonight may not be an ordinary game."
+        }
+      ]
+    },
+    {
+      "key": "cbDefense",
+      "title": "Team Defense",
+      "sections": [
+        {
+          "h": "Recent Games Vs",
+          "t": "What opposing players did against {opp} in its latest games, busiest players first. The two menus pick the position and the stat."
+        },
+        {
+          "h": "Arrows",
+          "t": "When the stat is the one behind this prop, an arrow shows how that player finished against {line}.",
+          "l": [
+            {
+              "m": "up",
+              "c": "good",
+              "t": "Over {line}"
+            },
+            {
+              "m": "down",
+              "c": "bad",
+              "t": "Under {line}"
+            }
+          ]
+        },
+        {
+          "h": "Defense Table",
+          "t": "Where {opp} ranks among Division I teams in what it allows per game in each stat: against everyone, and at home or away.",
+          "l": [
+            {
+              "m": "up",
+              "c": "good",
+              "t": "Soft third: allows a lot"
+            },
+            {
+              "m": "dot",
+              "c": "mute",
+              "t": "Middle third"
+            },
+            {
+              "m": "down",
+              "c": "bad",
+              "t": "Tough third: allows little"
+            }
+          ]
+        },
+        {
+          "h": "Why This Matters",
+          "t": "It shows who has actually hurt this defense lately and from which position, and whether it defends differently away from home."
+        }
+      ]
+    },
+    {
+      "key": "cbHealth",
+      "title": "Team Health",
+      "sections": [
+        {
+          "h": "Team Health",
+          "t": "How rested {opp} is: its days off before this game and how many games it has played over the last 8 days."
+        },
+        {
+          "h": "The Battery",
+          "t": "Four bars is fresh. It loses a bar for three games in 8 days, another for four, and another when the team also played yesterday."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "Short rest shows late in games: tired legs, a shorter rotation and more minutes for the bench."
+        }
+      ]
+    },
+    {
+      "key": "cbOdds",
+      "title": "Game Odds",
+      "sections": [
+        {
+          "h": "Game Odds",
+          "t": "The game's point spread, total and moneyline with their prices, as one sportsbook lists them."
+        },
+        {
+          "h": "Reading It",
+          "t": "The team with the minus spread is the favorite. The total is the combined score the book expects: O is over, U is under."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A big spread can mean a blowout, when starters sit late. A high total means more possessions and more chances at every counting stat."
+        }
+      ]
+    },
+    {
+      "key": "cbTop",
+      "title": "Top Performers",
+      "sections": [
+        {
+          "h": "Top Performers",
+          "t": "{team}'s leaders in points, rebounds and assists per game this season, among players with at least three games."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "They are the players the offense runs through, and usually the ones with props on the board."
+        }
+      ]
+    },
+    {
+      "key": "cbProps",
+      "title": "Team Props",
+      "sections": [
+        {
+          "h": "Team Props",
+          "t": "Every prop on today's board for a {team} player. The tabs pick the stat, and a row opens that prop's card."
+        },
+        {
+          "h": "The Numbers",
+          "t": "Each row shows the line, the best price, and how often the player has cleared that line this season, against this opponent, and over the last 5, 10 and 20 games."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "With a team's props side by side, the one that stands out is easier to see."
+        }
+      ]
+    },
+    {
+      "key": "cbDist",
+      "title": "Offensive Distribution",
+      "sections": [
+        {
+          "h": "Offensive Distribution",
+          "t": "How {team}'s points, rebounds, assists or threes this season are split among its players. The ring shows the six biggest shares; everyone else is Other."
+        },
+        {
+          "h": "The Table",
+          "t": "Each player's season total and that total as a share of the team's."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A team that leans on one or two players gives them steady volume. With a flat split, the big night can come from anyone."
+        }
+      ]
+    },
+    {
+      "key": "cbInjury",
+      "title": "Injury Insights",
+      "sections": [
+        {
+          "h": "Injury Insights",
+          "t": "Rotation players who did not play in {team}'s latest game, and how many games in a row each has missed. A rotation player is one with at least three games and ten minutes a game."
+        },
+        {
+          "h": "One Caveat",
+          "t": "College box scores do not say why a player sat. This list cannot tell an injury from a coach's decision."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A missing regular hands minutes and shots to someone else, and that is where props move first."
+        }
+      ]
+    },
+    {
+      "key": "scFilter",
+      "title": "Filter By",
+      "sections": [
+        {
+          "h": "Filter By",
+          "t": "One-tap filters for the games on this card. Turn a chip on and the bars, the hit rates and the averages count only the games that pass it. With several chips on, a game has to pass all of them."
+        },
+        {
+          "h": "The Chips",
+          "t": "Each chip compares {last}'s earlier games with the next one.",
+          "l": [
+            {
+              "m": "dot",
+              "c": "mute",
+              "t": "Home or Away: only games at the same kind of venue as the next one"
+            },
+            {
+              "m": "dot",
+              "c": "mute",
+              "t": "A competition's name: only games in that competition, such as the Champions League"
+            }
+          ]
+        },
+        {
+          "h": "Stat Filter",
+          "t": "In the game filters, pick one stat and a range. Only games where {last}'s number in that stat is inside the range are counted. The small chart shows that stat game by game, and the games outside the range are dimmed."
+        },
+        {
+          "h": "What Is Not Filtered",
+          "t": "H2H and last season always show every game."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A player who came on for the last 20 minutes had little chance to shoot. Counting only the games with real minutes shows what {last} does when he plays."
+        }
+      ]
     }
   ]
 }
