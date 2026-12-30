@@ -66,6 +66,10 @@ final class AdminModel: ObservableObject {
     /// Dashboard is exactly what it was before Discord.
     @Published private(set) var settings: AdminSettings?
     @Published private(set) var channels: [AdminChannel] = []
+    /// The server's roles a channel can be limited to, highest first.
+    @Published private(set) var roles: [AdminRole] = []
+    /// The channel whose role list is open (one at a time), or nil.
+    @Published var openChannel: String?
     /// True when the channel list could not be loaded (the bot cannot read the server).
     @Published private(set) var channelsFailed = false
     /// The Discord Setup card's check; run on its button, or by itself when the channel list fails with `discord`.
@@ -86,12 +90,15 @@ final class AdminModel: ObservableObject {
         }
         if discordOn, settings?.chat == true {
             do {
-                channels = try await API.shared.adminChannels()
+                let r = try await API.shared.adminChannels()
+                channels = r.channels
+                roles = r.roles
                 channelsFailed = false
                 if setup.shown { await setup.run() }      // a result already on screen is brought up to date
             } catch is CancellationError {
             } catch {
                 channels = []
+                roles = []
                 channelsFailed = true
                 if case APIError.http(_, let word) = error, word == "discord" { await setup.run() }
             }
@@ -114,8 +121,28 @@ final class AdminModel: ObservableObject {
         channels[i].on.toggle()
         do {
             try await API.shared.adminSaveChannels(channels.filter(\.on).map(\.id))
+            if openChannel == id, channels.first(where: { $0.id == id })?.on != true { openChannel = nil }
         } catch {
             if let j = channels.firstIndex(where: { $0.id == id }) { channels[j].on.toggle() }
+            notice = Notice(text: Self.sentence(error), ok: false)
+        }
+    }
+
+    /// Ticks or unticks one role for one channel and saves at once; the server's answer replaces the card's
+    /// channels and roles, and the tick goes back if the save fails.
+    func toggleRole(_ role: String, in channel: String) async {
+        guard let i = channels.firstIndex(where: { $0.id == channel }) else { return }
+        let before = channels[i].view
+        var picked = before
+        if let k = picked.firstIndex(of: role) { picked.remove(at: k) } else { picked.append(role) }
+        channels[i].view = picked
+        do {
+            let r = try await API.shared.adminSaveChannels(channels.filter(\.on).map(\.id), view: [channel: picked])
+            channels = r.channels
+            roles = r.roles
+            if !channels.contains(where: { $0.id == openChannel && $0.on }) { openChannel = nil }
+        } catch {
+            if let j = channels.firstIndex(where: { $0.id == channel }) { channels[j].view = before }
             notice = Notice(text: Self.sentence(error), ok: false)
         }
     }
@@ -621,7 +648,7 @@ struct AdminView: View {
                 Text("The bot could not read your server. Discord Setup above shows why.")
                     .font(.system(size: 13)).foregroundStyle(Theme.mute)
             } else {
-                Text("Everyone in your server who can see a channel in Discord can see it here.")
+                Text(ChannelText.note)
                     .font(.system(size: 12))
                     .foregroundStyle(Theme.mute)
                     .padding(.bottom, 4)
@@ -659,11 +686,75 @@ struct AdminView: View {
                     }
                     .buttonStyle(.plain)
                     .accessibilityAddTraits(ch.on ? .isSelected : [])
+                    if ch.on { whoCanView(ch) }
                 }
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .card()
+    }
+
+    /// Every sentence and label of the Who Can View part of the card, in one place for proofreading.
+    private enum ChannelText {
+        static let note = "People see a channel here only if they can see it in Discord. Who Can View narrows that to the roles you tick, in Props Board only: nothing changes in Discord."
+        static let label = "Who Can View:"
+        static let everyone = "Everyone"
+        static let nobody = "Nobody. Its role was deleted in Discord."
+        static let change = "Change"
+        static let done = "Done"
+        static let tickNone = "Tick no role to let in everyone who can see the channel in Discord."
+        static let noRoles = "Your server has no roles to pick yet. Make them in Discord under Server Settings, Roles."
+    }
+
+    /// The roles' names joined by commas; Everyone with none picked, or the lost-role sentence.
+    private func viewSummary(_ ch: AdminChannel) -> String {
+        let names = ch.view.compactMap { id in model.roles.first(where: { $0.id == id })?.name }
+        if !names.isEmpty { return names.joined(separator: ", ") }
+        return ch.lost ? ChannelText.nobody : ChannelText.everyone
+    }
+
+    /// Under a switched-on channel: who can view it, a Change button, and (when open) the roles to tick.
+    @ViewBuilder private func whoCanView(_ ch: AdminChannel) -> some View {
+        let open = model.openChannel == ch.id
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            (Text(ChannelText.label).foregroundStyle(Theme.mute) + Text(" ") + Text(viewSummary(ch)).bold().foregroundStyle(Theme.text))
+                .font(.system(size: 12))
+                .multilineTextAlignment(.leading)
+            Button(open ? ChannelText.done : ChannelText.change) { model.openChannel = open ? nil : ch.id }
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.accent)
+                .buttonStyle(.plain)
+                .frame(minHeight: 32)
+                .padding(.horizontal, 6)
+            Spacer(minLength: 0)
+        }
+        .padding(.leading, 30)
+        if open {
+            VStack(alignment: .leading, spacing: 0) {
+                if model.roles.isEmpty {
+                    Text(ChannelText.noRoles).font(.system(size: 12)).foregroundStyle(Theme.mute)
+                } else {
+                    ForEach(model.roles) { role in
+                        let ticked = ch.view.contains(role.id)
+                        Button { Task { await model.toggleRole(role.id, in: ch.id) } } label: {
+                            HStack(spacing: 10) {
+                                Image(systemName: ticked ? "checkmark.circle.fill" : "circle")
+                                    .font(.system(size: 20))
+                                    .foregroundStyle(ticked ? Theme.accent : Theme.mute)
+                                Text(role.name).font(.system(size: 15)).foregroundStyle(Theme.text)
+                                Spacer(minLength: 0)
+                            }
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(ticked ? .isSelected : [])
+                    }
+                    Text(ChannelText.tickNone).font(.system(size: 12)).foregroundStyle(Theme.mute).padding(.top, 2)
+                }
+            }
+            .padding(.leading, 30)
+        }
     }
 
     private struct ChannelGroup {

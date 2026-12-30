@@ -21,7 +21,7 @@ export function makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey }
   const APP_URL = 'propsboard://auth';
 
   // ---------- switches (test helpers) ----------
-  const S = { discord: true, chat: true, down: false, discordDown: false, passwords: true, gapMs: 2000, chosen: null, setup: 'ok' };
+  const S = { discord: true, chat: true, down: false, discordDown: false, passwords: true, gapMs: 2000, chosen: null, view: {}, setup: 'ok' };
 
   // ---------- small local pictures ----------
   const COLORS = [[88, 101, 242], [237, 66, 69], [60, 190, 110], [230, 190, 40], [235, 69, 158], [26, 160, 190], [243, 140, 20], [155, 89, 182], [52, 120, 219], [110, 120, 125], [200, 90, 60], [90, 160, 60]];
@@ -43,10 +43,10 @@ export function makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey }
   // ---------- the four people, and a few more members who only chat ----------
   // view/send per channel, in the order of CHANNELS below
   const PEOPLE = [
-    { id: '482910374655120938', name: 'Rowan Pike', handle: 'rowanpike', avatar: '/__img/avatar-0.png', member: true, muted: false, view: [1, 1, 1], send: [1, 1, 1], about: 'Member: reads and posts everywhere' },
-    { id: '482910374655120941', name: 'Sage Marlow', handle: 'sagemarlow', avatar: '/__img/avatar-1.png', member: true, muted: true, view: [1, 1, 1], send: [1, 1, 1], about: 'Timed out: can read, cannot post' },
-    { id: '482910374655120957', name: 'Indigo Thorne', handle: 'indigothorne', avatar: '/__img/avatar-2.png', member: true, muted: false, view: [1, 1, 0], send: [1, 0, 0], about: 'Cannot post in the second channel, cannot see the third' },
-    { id: '482910374655120962', name: 'Wynn Castell', handle: 'wynncastell', avatar: '/__img/avatar-3.png', member: false, muted: false, view: [0, 0, 0], send: [0, 0, 0], about: 'Not in the server' },
+    { id: '482910374655120938', name: 'Rowan Pike', handle: 'rowanpike', avatar: '/__img/avatar-0.png', member: true, muted: false, admin: true, roles: ['482910374655130002'], view: [1, 1, 1], send: [1, 1, 1], about: 'Member and the server\'s administrator: reads and posts everywhere' },
+    { id: '482910374655120941', name: 'Sage Marlow', handle: 'sagemarlow', avatar: '/__img/avatar-1.png', member: true, muted: true, roles: ['482910374655130002', '482910374655130003'], view: [1, 1, 1], send: [1, 1, 1], about: 'Timed out: can read, cannot post' },
+    { id: '482910374655120957', name: 'Indigo Thorne', handle: 'indigothorne', avatar: '/__img/avatar-2.png', member: true, muted: false, roles: ['482910374655130004'], view: [1, 1, 0], send: [1, 0, 0], about: 'Cannot post in the second channel, cannot see the third' },
+    { id: '482910374655120962', name: 'Wynn Castell', handle: 'wynncastell', avatar: '/__img/avatar-3.png', member: false, muted: false, roles: [], view: [0, 0, 0], send: [0, 0, 0], about: 'Not in the server' },
   ];
   const OTHERS = [
     { id: '482910374655120975', name: 'Cass Whitfield', avatar: '/__img/avatar-4.png' },
@@ -66,6 +66,23 @@ export function makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey }
     { id: '482910374655110003', name: 'staff', category: 'Staff', topic: 'Moderators only.' },
   ].map(c => ({ ...c, msgs: [], rev: 0 }));
   S.chosen = new Set(CHANNELS.map(c => c.id));
+  // The server's roles, highest first. The bot's own role is never pickable (nor is @everyone, which is not listed here).
+  const ROLES = [
+    { id: '482910374655130001', name: 'Line Bot', pos: 4, bot: true },
+    { id: '482910374655130002', name: 'Premium', pos: 3 },
+    { id: '482910374655130003', name: 'Capper', pos: 2 },
+    { id: '482910374655130004', name: 'Staff', pos: 1 },
+  ];
+  const ALL_ROLES = ROLES.map(r => ({ ...r }));
+  const SNOW = /^\d{15,22}$/;
+  const pickRoles = () => ROLES.filter(r => !r.bot).sort((a, b) => b.pos - a.pos).map(r => ({ id: r.id, name: r.name }));
+  const viewOf = id => (Array.isArray(S.view[id]) ? S.view[id] : []);
+  // Discord shows the channel to this person (p.view) AND, when roles are picked, they hold one of them; the administrator always may.
+  const mayView = (p, c) => { const r = viewOf(c.id); return !r.length || !!p.admin || r.some(x => ROLES.some(y => y.id === x) && p.roles.includes(x)); };
+  const adminChannels = () => {
+    const roles = pickRoles(), real = new Set(roles.map(r => r.id));
+    return { channels: CHANNELS.map(c => { const saved = viewOf(c.id), view = saved.filter(x => real.has(x)); return { id: c.id, name: c.name, category: c.category, on: S.chosen.has(c.id), send: true, view, lost: saved.length > view.length }; }), roles };
+  };
 
   let seed = 20261230;
   const r = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -347,6 +364,16 @@ ${links}
       if (q.has('gap')) S.gapMs = Math.max(0, Number(q.get('gap')) || 0);
       note(res, `chat is ${S.chat ? 'on' : 'off'}${S.down ? ' and Discord is not answering' : ''}, ${S.gapMs} ms between messages`); return true;
     }
+    if (route === '/__roles') {
+      // delete=<role name or id> removes a role as if it had been deleted in Discord (a channel limited to it shows "lost"); restore=1 brings every role back
+      if (q.get('restore') === '1') { ROLES.length = 0; ALL_ROLES.forEach(r => ROLES.push({ ...r })); }
+      if (q.has('delete')) {
+        const k = q.get('delete'), i = ROLES.findIndex(r => r.id === k || r.name.toLowerCase() === k.toLowerCase());
+        if (i < 0) { send(res, 404, { error: 'no such role' }); return true; }
+        ROLES.splice(i, 1);
+      }
+      note(res, 'roles now: ' + (ROLES.map(r => r.name).join(', ') || 'none')); return true;
+    }
     if (route === '/__passwords') { if (q.has('on')) S.passwords = q.get('on') !== '0'; note(res, `password sign-in is ${S.passwords ? 'on' : 'off'}`); return true; }
     if (route.startsWith('/__img/') && get) {
       const name = route.slice(7).replace(/\.png$/, '');
@@ -443,11 +470,27 @@ ${links}
     if (route === '/api/admin/chat/channels' && (get || req.method === 'POST')) {
       if (!(S.discord && S.chat)) return send(res, 503, { error: 'off' });
       if (S.down || botBroken()) return send(res, 502, { error: 'discord' });
-      if (get) return send(res, 200, { channels: CHANNELS.map(c => ({ id: c.id, name: c.name, category: c.category, on: S.chosen.has(c.id), send: true })) });
+      if (get) return send(res, 200, adminChannels());
       const b = await readBody(req);
       if (!Array.isArray(b.ids)) return send(res, 400, { error: 'ids is required' });
+      if (b.ids.length > 25 || b.ids.some(x => !SNOW.test(String(x)))) return send(res, 400, { error: 'bad list' });
+      let next = null;
+      if (b.view !== undefined) {
+        const raw = b.view;
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw) || Object.keys(raw).length > 50) return send(res, 400, { error: 'bad view' });
+        for (const [cid, list] of Object.entries(raw)) if (!SNOW.test(cid) || !Array.isArray(list) || list.length > 25 || list.some(x => !SNOW.test(String(x)))) return send(res, 400, { error: 'bad view' });
+        const real = new Set(pickRoles().map(r => r.id));
+        next = { ...S.view };
+        for (const [cid, list] of Object.entries(raw)) {
+          if (!CHANNELS.some(c => c.id === cid)) continue;
+          const picked = [...new Set(list.map(String))].filter(x => real.has(x));
+          if (picked.length) next[cid] = picked; else delete next[cid];
+        }
+        for (const k of Object.keys(next)) if (!CHANNELS.some(c => c.id === k) || !next[k].length) delete next[k];
+      }
       S.chosen = new Set(b.ids.map(String).filter(id => CHANNELS.some(c => c.id === id)));
-      return send(res, 200, { ok: true });
+      if (next) S.view = next;
+      return send(res, 200, adminChannels());
     }
     if (req.method !== 'POST') return send(res, 404, { error: 'not found' });
     const b = await readBody(req), u = String(b.username || '').trim().toLowerCase();
@@ -495,7 +538,7 @@ ${links}
   // ---------- chat ----------
   const sentLog = new Map();     // person id -> times of messages sent through the app
   const person = a => PEOPLE.find(p => p.id === a.discordId) || null;
-  const visible = p => CHANNELS.filter((c, i) => S.chosen.has(c.id) && p && p.member && p.view[i]);
+  const visible = p => CHANNELS.filter((c, i) => S.chosen.has(c.id) && p && p.member && p.view[i] && mayView(p, c));
   async function chat(route, req, res, sess, q, o) {
     const a = users.get(sess.user), p = person(a), on = S.discord && S.chat;
     if (route === '/api/chat/state' && req.method === 'GET') {
@@ -532,7 +575,7 @@ ${links}
     const b = await readBody(req);
     if (p.muted) return send(res, 403, { error: 'muted' });
     const ci = CHANNELS.findIndex(c => c.id === String(b.channel)), ch = CHANNELS[ci];
-    if (!ch || !S.chosen.has(ch.id) || !p.view[ci]) return send(res, 404, { error: 'channel' });
+    if (!ch || !S.chosen.has(ch.id) || !p.view[ci] || !mayView(p, ch)) return send(res, 404, { error: 'channel' });
     if (!p.send[ci]) return send(res, 403, { error: 'readonly' });
     const text = typeof b.text === 'string' ? b.text.trim() : '';
     if (!text || text.length > 2000) return send(res, 400, { error: 'text' });

@@ -897,6 +897,10 @@ struct AdminChannel: Decodable, Identifiable, Hashable {
     var on: Bool
     /// False when the bot is missing Manage Webhooks there, so people could read but not post.
     let send: Bool
+    /// Ids of the roles this channel is limited to inside Props Board; empty means everyone who can see it in Discord.
+    var view: [String]
+    /// True when a role it was limited to has since been deleted in Discord.
+    let lost: Bool
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
         id = c.str("id") ?? ""
@@ -904,13 +908,31 @@ struct AdminChannel: Decodable, Identifiable, Hashable {
         category = c.str("category").flatMap { $0.isEmpty ? nil : $0 }
         on = c.flag("on")
         send = (try? c.decode(Bool.self, forKey: AnyKey("send"))) ?? true
+        view = ((try? c.decode([String].self, forKey: AnyKey("view"))) ?? []).filter { !$0.isEmpty }
+        lost = c.flag("lost")
+    }
+}
+
+/// A role of the Discord server that a channel can be limited to.
+struct AdminRole: Decodable, Identifiable, Hashable {
+    let id: String
+    let name: String
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        id = c.str("id") ?? ""
+        name = c.str("name") ?? ""
     }
 }
 
 struct AdminChannelsResponse: Decodable {
     let channels: [AdminChannel]
+    /// The roles the owner can pick from, highest first.
+    let roles: [AdminRole]
     init(from decoder: Decoder) throws {
-        let all: [AdminChannel] = try decoder.container(keyedBy: AnyKey.self).arr("channels")
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        let all: [AdminChannel] = c.arr("channels")
         channels = all.filter { !$0.id.isEmpty }
+        let rs: [AdminRole] = c.arr("roles")
+        roles = rs.filter { !$0.id.isEmpty }
     }
 }

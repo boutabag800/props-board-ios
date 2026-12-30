@@ -356,6 +356,62 @@ try {
   check('admin channels: save', r.status === 200 && (await get(C[0], '/api/chat/state')).json.channels.length === 2 && (await get(ADM, '/api/admin/chat/channels')).json.channels[2].on === false);
   await post(ADM, '/api/admin/chat/channels', { ids: [gen, pic, sta] });
 
+  // Who Can View: roles, per-channel limits, and the member side
+  const CH = '/api/admin/chat/channels', ALLIDS = [gen, pic, sta];
+  const chOf = (j, id) => j.channels.find(c => c.id === id);
+  const sendTo = (j, channel, text) => post(j, '/api/chat/send', { channel, text });
+  const msgStatus = (jar, id) => get(jar, `/api/chat/messages?channel=${id}`);
+  r = await get(ADM, CH);
+  const roleId = n => (r.json.roles.find(x => x.name === n) || {}).id;
+  const [premium, capper, staffRole] = ['Premium', 'Capper', 'Staff'].map(roleId);
+  check('who can view: roles list highest first, without a bot role or @everyone', r.json.roles.map(x => x.name).join() === 'Premium,Capper,Staff' && r.json.roles.every(x => /^\d{18}$/.test(x.id) && Object.keys(x).length === 2), JSON.stringify(r.json.roles));
+  check('who can view: every channel starts with view [] and lost false', r.json.channels.every(c => Array.isArray(c.view) && c.view.length === 0 && c.lost === false));
+  r = await post(ADM, CH, { ids: ALLIDS, view: { [gen]: [capper] } });
+  check('who can view: a save with view answers like the GET', r.status === 200 && chOf(r.json, gen).view.join() === capper && chOf(r.json, gen).lost === false && r.json.roles.length === 3 && r.json.channels.every(c => c.on) && JSON.stringify(r.json) === JSON.stringify((await get(ADM, CH)).json));
+  check('who can view: a save without view keeps the roles', chOf((await post(ADM, CH, { ids: ALLIDS })).json, gen).view.join() === capper);
+  r = await post(ADM, CH, { ids: ALLIDS, view: { [pic]: [premium, staffRole] } });
+  check('who can view: a channel that is not named keeps its roles; roles keep their order', chOf(r.json, gen).view.join() === capper && chOf(r.json, pic).view.join() === [premium, staffRole].join());
+  const st = async i => (await get(C[i], '/api/chat/state')).json.channels.map(c => c.name).join();
+  check('who can view: Sage (Premium, Capper) sees the limited channels, Indigo (Staff) sees only picks', await st(1) === 'general,picks,staff' && await st(2) === 'picks', `${await st(1)} | ${await st(2)}`);
+  check('who can view: the administrator (Rowan) always sees everything', await st(0) === 'general,picks,staff' && (await msgStatus(C[0], gen)).status === 200);
+  check('who can view: a limited channel is absent for a member without a picked role, reading and sending are 404 channel', (await msgStatus(C[2], gen)).status === 404 && (await msgStatus(C[2], gen)).json.error === 'channel' && (await sendTo(C[2], gen, 'x')).status === 404 && (await sendTo(C[2], gen, 'x')).json.error === 'channel');
+  check('who can view: a member with a picked role can read and send', (await msgStatus(C[1], gen)).status === 200 && (await sendTo(C[0], gen, 'role check')).status === 200);
+  r = await post(ADM, CH, { ids: ALLIDS, view: { [sta]: [staffRole] } });
+  check('who can view: Discord still decides first: Indigo holds Staff but cannot see the staff channel', (await msgStatus(C[2], sta)).status === 404 && chOf(r.json, sta).view.join() === staffRole);
+  r = await post(ADM, CH, { ids: ALLIDS, view: { [gen]: [], [pic]: [], [sta]: [] } });
+  check('who can view: an empty list clears the limit', r.json.channels.every(c => c.view.length === 0) && await st(2) === 'general,picks');
+  r = await post(ADM, CH, { ids: ALLIDS, view: { [gen]: [capper, '999999999999999999', capper], '123456789012345678': [capper] } });
+  check('who can view: unknown roles and unknown channels are dropped silently, repeats counted once', r.status === 200 && chOf(r.json, gen).view.join() === capper && r.json.channels.length === 3);
+  r = await post(ADM, CH, { ids: ALLIDS, view: { [gen]: ['999999999999999999'] } });
+  check('who can view: only unknown roles clears the limit', r.status === 200 && chOf(r.json, gen).view.length === 0);
+  r = await post(ADM, CH, { ids: [gen, pic], view: { [gen]: [premium] } });
+  check('who can view: a channel switched off keeps its roles but is absent from the app', chOf(r.json, gen).view.join() === premium && chOf(r.json, sta).on === false && await st(1) === 'general,picks');
+  await post(ADM, CH, { ids: ALLIDS, view: { [gen]: [] } });
+  const before = JSON.stringify((await get(ADM, CH)).json);
+  const bad = async b => { const x = await post(ADM, CH, b); return x.status === 400 && x.json.error === 'bad view' && JSON.stringify((await get(ADM, CH)).json) === before; };
+  check('who can view: bad shapes answer 400 bad view and save nothing (array, string, null, non-array list, non-id)', (await bad({ ids: ALLIDS, view: [] })) && (await bad({ ids: ALLIDS, view: 'x' })) && (await bad({ ids: ALLIDS, view: null })) && (await bad({ ids: ALLIDS, view: { [gen]: capper } })) && (await bad({ ids: ALLIDS, view: { [gen]: ['abc'] } })) && (await bad({ ids: ALLIDS, view: { nope: [capper] } })));
+  check('who can view: a bad view saves nothing even when the ids were fine', (await bad({ ids: [gen], view: { [gen]: [{}] } })) && (await get(ADM, CH)).json.channels.every(c => c.on));
+  const tooMany = Object.fromEntries(Array.from({ length: 51 }, (_, i) => [String(100000000000000000n + BigInt(i)), []]));
+  check('who can view: more than 50 channels or 25 roles in one list is 400 bad view', (await bad({ ids: ALLIDS, view: tooMany })) && (await bad({ ids: ALLIDS, view: { [gen]: Array.from({ length: 26 }, (_, i) => String(100000000000000000n + BigInt(i))) } })));
+  check('who can view: ids more than 25 or not ids is 400 bad list', (await post(ADM, CH, { ids: ['x'] })).json.error === 'bad list' && (await post(ADM, CH, { ids: Array.from({ length: 26 }, (_, i) => String(100000000000000000n + BigInt(i))) })).status === 400);
+  check('who can view: a non-admin cannot read or save', (await get(C[2], CH)).status === 403 && (await post(C[2], CH, { ids: ALLIDS, view: { [gen]: [] } })).status === 403);
+  // a role deleted in Discord
+  await post(ADM, CH, { ids: ALLIDS, view: { [gen]: [capper], [pic]: [capper, staffRole] } });
+  r = await get(anon, '/__roles?delete=Capper');
+  check('roles helper: delete answers ok and unknown role is 404', r.status === 200 && r.json.ok === true && (await get(anon, '/__roles?delete=Nope')).status === 404);
+  r = await get(ADM, CH);
+  check('who can view: a deleted role leaves the list and lost turns true where it was picked', r.json.roles.map(x => x.name).join() === 'Premium,Staff' && chOf(r.json, gen).view.length === 0 && chOf(r.json, gen).lost === true && chOf(r.json, pic).view.join() === staffRole && chOf(r.json, pic).lost === true && chOf(r.json, sta).lost === false);
+  check('who can view: lost with nothing left: members are shut out, the administrator still sees it', (await msgStatus(C[1], gen)).status === 404 && (await msgStatus(C[2], gen)).status === 404 && (await msgStatus(C[0], gen)).status === 200);
+  check('who can view: lost with another role left: holders of it still see the channel', (await msgStatus(C[2], pic)).status === 200 && (await msgStatus(C[1], pic)).status === 404);
+  r = await post(ADM, CH, { ids: ALLIDS, view: { [gen]: [] } });
+  check('who can view: saving a new choice clears lost', chOf(r.json, gen).lost === false && (await msgStatus(C[1], gen)).status === 200);
+  r = await post(ADM, CH, { ids: ALLIDS, view: { [gen]: [capper] } });
+  check('who can view: the deleted role cannot be picked again', chOf(r.json, gen).view.length === 0 && chOf(r.json, gen).lost === false);
+  await get(anon, '/__roles?restore=1');
+  r = await get(ADM, CH);
+  check('roles helper: restore brings every role back and clears lost', r.json.roles.map(x => x.name).join() === 'Premium,Capper,Staff' && chOf(r.json, pic).view.join() === [capper, staffRole].join() && r.json.channels.every(c => c.lost === false), JSON.stringify(r.json.channels.map(c => c.lost)));
+  await post(ADM, CH, { ids: ALLIDS, view: { [gen]: [], [pic]: [], [sta]: [] } });
+
   // Discord Setup check
   const keysOf = j => j.checks.map(c => c.key).join();
   r = await get(anon, '/api/admin/discord/check');

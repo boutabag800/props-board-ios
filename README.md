@@ -122,12 +122,14 @@ The four people:
 
 | Person | What they can do |
 |---|---|
-| Rowan Pike | A normal member: sees and posts in all three channels. |
-| Sage Marlow | A member who is timed out: reads everything, cannot post. |
-| Indigo Thorne | A member who cannot post in the second channel (picks) and cannot see the third (staff). |
+| Rowan Pike | A normal member and the server's administrator, with the Premium role: sees and posts in all three channels, and always sees a channel whatever its Who Can View limit. |
+| Sage Marlow | A member who is timed out, with the Premium and Capper roles: reads everything, cannot post. |
+| Indigo Thorne | A member with the Staff role who cannot post in the second channel (picks) and cannot see the third (staff). |
 | Wynn Castell | Not in the server: no channels, and the invite link `https://discord.gg/example` to show a Join button. |
 
 The server is called Mock Props Club and has three channels, general and picks (under Community) and staff (under Staff), with a few hundred messages (replies, an image, a file, a bot's embed, reactions, an edited message, a very long one, links, bold, italic and code, mentions, and one sent through the app). A made-up member, Cass Whitfield, posts a short message in general every 20 seconds. Chat pages carry `more` and `oldest`; the second channel (picks) hands out 30 messages a page instead of 50, so a client's paging rule (a short page is not always the start) can be tried. Pictures are small local PNGs at `/__img/<name>.png`, so nothing needs the internet. The seed login is the admin and a password account; `seed.json` also holds a second older password account (under `others`) with three starred picks and a saved filter, to try linking a non-admin.
+
+The server has three roles a Who Can View limit can be set to, highest first: Premium, Capper, Staff (a fourth, Line Bot, is the bot's own role and is never pickable). `GET` and `POST /api/admin/chat/channels` answer `roles` and each channel's `view` and `lost`, `POST` takes the optional `view` patch, and the member routes (`/api/chat/state`, messages, send) hide a limited channel from members who do not hold a picked role (404 `channel`). `GET /__roles?delete=Capper` (a role's name or id) removes a role as if it had been deleted in Discord, so a channel limited to it shows `lost`; `GET /__roles?restore=1` brings every role back.
 
 More test helpers: `GET /__discord?on=0` (or `on=1`) turns Discord sign-in off or on (`/__discord?down=1` makes the callback fail with `discord`); `GET /__discord?setup=refused` (or `swapped`, `reach`, `bothwrong`, `notin`, `nochannels` and more; `ok` puts it back) sets what the Dashboard's Discord Setup check answers; `GET /__chat?on=0` (or `on=1`) turns chat off or on; `GET /__chat?down=1` (or `down=0`) makes every chat route answer 502 `{ "error": "discord" }`; `GET /__chat?gap=0` removes the 2-second wait between messages (the default is `gap=2000`); `GET /__passwords?on=0` (or `on=1`) turns password sign-in off or on. By default Discord sign-in, chat and passwords are all on. `GET /__expire` ends every session of every kind.
 

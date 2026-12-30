@@ -431,13 +431,18 @@ final class API {
 
     func adminDiscordCheck() async throws -> DiscordCheck { try await get("api/admin/discord/check") }
 
-    func adminChannels() async throws -> [AdminChannel] {
-        let r: AdminChannelsResponse = try await get("api/admin/chat/channels")
-        return r.channels
+    func adminChannels() async throws -> AdminChannelsResponse {
+        try await get("api/admin/chat/channels")
     }
 
-    func adminSaveChannels(_ ids: [String]) async throws {
-        try await post("api/admin/chat/channels", ["ids": ids])
+    /// Saves which channels the app shows. `view` names only the channels whose roles change (an empty list
+    /// clears a channel's limit); without it every channel keeps its roles. The answer is the new list.
+    @discardableResult
+    func adminSaveChannels(_ ids: [String], view: [String: [String]]? = nil) async throws -> AdminChannelsResponse {
+        var body: [String: Any] = ["ids": ids]
+        if let view { body["view"] = view }
+        let data = try await post("api/admin/chat/channels", body)
+        return try JSONDecoder().decode(AdminChannelsResponse.self, from: data)
     }
 
     func adminRemoveUser(_ username: String) async throws {
