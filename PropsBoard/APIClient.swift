@@ -295,6 +295,12 @@ final class API {
         return r.dvp
     }
 
+    /// One position's table behind the Pos Rank tile and screen: `letter` is c, l, r, d or g. nil when the job has not posted it.
+    func posRankTable(_ letter: String) async throws -> PRTable? {
+        let r: DvPEnvelope<PRTable> = try await get("api/dvp", [("sport", "nhlr" + letter)])
+        return r.dvp
+    }
+
     /// One skater's shot zones and the opposing club's table. `opp` is "nhl CBJ", or just "nhl".
     func hockeyZones(player: String, opp: String) async throws -> HockeyZonesResponse {
         try await get("api/zones", [("player", "nhl " + player), ("opp", opp)])

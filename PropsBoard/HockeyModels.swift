@@ -196,6 +196,8 @@ struct HockeyPriorGame {
 }
 
 struct HockeySkater: Decodable {
+    /// the league's id for him: the key into the position tables (Pos Rank); nil when the table has none
+    let id: Int?
     let name: String
     let team: String
     let pos: String
@@ -211,6 +213,7 @@ struct HockeySkater: Decodable {
             throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "skater without a name"))
         }
         name = n
+        id = c.num("id").flatMap { Int(exactly: $0) }
         team = c.str("t") ?? ""
         pos = c.str("pos") ?? ""
         headshot = (c.str("hs")).flatMap { $0.isEmpty ? nil : URL(string: $0) }

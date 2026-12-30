@@ -14,6 +14,8 @@ final class DetailModel: ObservableObject {
     /// The hockey cards' data: nil for other sports, goalies and skaters without a table.
     @Published private(set) var hockey: HockeyContext?
     private var hockeyKey = ""
+    /// The Pos Rank tile's facts (NHL, skaters and goalies): nil when the stat has no rank, the table is missing or the player is not in it.
+    @Published private(set) var posRank: PosRankCard?
     /// The college basketball tables for this player and game: nil for other sports and when the job has not posted them.
     @Published private(set) var college: CollegeContext?
     private var collegeKey = ""
@@ -144,6 +146,7 @@ final class DetailModel: ObservableObject {
         row = p
         side = newSide
         data = DetailData(); history = []; opp = OppStatResponse(); card = nil; zones = nil; collegeAdapter = false; soccerAdapter = false
+        posRank = nil
         loaded = false
         triedNames = []   // the proper name carries over: same player, another stat
         if !keepFilters { clearFilters() }
@@ -219,6 +222,7 @@ final class DetailModel: ObservableObject {
         if p.sport == "NHL" {
             Task { [weak self] in
                 await self?.loadHockey(p)
+                await self?.loadPosRank(p)
                 await self?.fillHistory(p, mine)
             }
         }
@@ -256,6 +260,18 @@ final class DetailModel: ObservableObject {
         // nothing came back: a skater with no table yet, or a request that failed. Forget the key so
         // the next prop of this player asks once more instead of staying empty until the card is reopened.
         if ctx == nil { hockeyKey = "" }
+    }
+
+    /// The Pos Rank tile: the player's row in his position's table (a goalie stat means the goalies' table), once the
+    /// hockey tables have said which position a skater plays.
+    private func loadPosRank(_ p: Prop) async {
+        guard p.sport == "NHL", let st = PRStat.key(forBoard: p.stat) else { posRank = nil; return }
+        let pos: String
+        if st == "sv" { pos = "G" } else if let letter = hockey?.skater.pos, PRPos.key(letter) != nil { pos = letter } else { posRank = nil; return }
+        await RefData.shared.ensureNHL()
+        let t = await PosRankCache.shared.table(pos)
+        guard row.id == p.id else { return }   // another stat was picked while the table came
+        posRank = PosRankCard.make(prop: p, skater: hockey?.skater, table: t, pos: pos)
     }
 
     /// The soccer table belongs to a player, not to a stat or a line, so it is loaded once and kept while the user

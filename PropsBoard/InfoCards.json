@@ -1007,6 +1007,60 @@
           "t": "Each person's card tracks nine milestones, such as wins, hot streaks, locks that hit and slips won. The bar shows how close the next level is."
         }
       ]
+    },
+    {
+      "key": "posRank",
+      "title": "Position Rank",
+      "sections": [
+        {
+          "h": "Position Rank",
+          "t": "Where a player stands among everyone in the league at the same position, by average per game in the stat on screen. 1st is the highest average."
+        },
+        {
+          "h": "Ranges",
+          "t": "L5, L10 and L20 are each player's last 5, 10 and 20 games this season. The two years are this season and last season. Regular-season games only."
+        },
+        {
+          "h": "Who Is Ranked",
+          "t": "A player is ranked in a range only after enough games: 5, 10 or 20 for the last-games ranges, and half of the games clubs have played for a season. The line under the stat's name says how many players that leaves."
+        },
+        {
+          "h": "Ties",
+          "t": "Players with exactly the same average share a rank, and the next rank is skipped: 1st, 1st, 3rd."
+        },
+        {
+          "h": "Lines",
+          "t": "A player with a line on today's board shows the line and the best Over price. The arrow says whether the average is above or below the line.",
+          "l": [
+            {
+              "m": "up",
+              "c": "good",
+              "t": "Average above the line"
+            },
+            {
+              "m": "down",
+              "c": "bad",
+              "t": "Average below the line"
+            }
+          ]
+        },
+        {
+          "h": "Hit Rates And DvP",
+          "t": "The boxes under a line are how often the player went over it: against tonight's opponent (H2H), in the last 5, 10 and 20 games, and this season. DvP is the opponent's league rank in what it allows to the position in this stat: 1st allows the fewest."
+        },
+        {
+          "h": "Filters",
+          "t": "The calendar keeps only players in the games picked. The button beside it changes the position, or keeps only players who have a line. The magnifier finds a player by name. Ranks always count the whole league."
+        },
+        {
+          "h": "The Tile",
+          "t": "Pos Rank on the card is the rank over the last 5 games, the range this list opens on."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A line is set one player at a time. The rank shows how that player's recent numbers compare with everyone who does the same job, so a hot stretch or a soft line stands out."
+        }
+      ]
     }
   ]
 }

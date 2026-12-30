@@ -65,7 +65,7 @@ struct DiscordView: View {
             }
         }
         .onChange(of: model.channelID) { _, _ in Task { await model.refresh() } }
-        .fullScreenCover(item: $viewing) { ImageViewer(url: $0.url) }
+        .fullScreenCover(item: $viewing) { ChatImageViewer(url: $0.url) }
     }
 
     /// The server's name; "Discord" when the account has no server (the real server sends none then).
@@ -252,6 +252,7 @@ private struct MessageList: View {
     @State private var atBottom = true
     @State private var showNew = false
     @State private var topArmed = false
+    @State private var atTop = false
 
     var body: some View {
         let feed = model.feed
@@ -278,11 +279,14 @@ private struct MessageList: View {
     private func list(_ feed: ChatModel.Feed, _ items: [ChatModel.Item]) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
+                // A plain VStack, not a LazyVStack: rows differ a lot in height (pictures, cards, one-line
+                // messages), and a lazy stack with its bottom anchor kept re-placing rows forever once a row
+                // size changed (a picture arriving, a message arriving), freezing the screen. The pages are
+                // 50 messages, and a row costs little to draw once.
+                VStack(alignment: .leading, spacing: 0) {
                     if feed.more {
                         ProgressView()
                             .frame(maxWidth: .infinity, minHeight: 40)
-                            .onAppear { if topArmed { Task { await model.loadOlder() } } }
                     }
                     ForEach(items) { item in
                         ChatRow(item: item, onImage: onImage, onRetry: { model.retry($0) }, onDiscard: { model.discard($0) })
@@ -290,10 +294,15 @@ private struct MessageList: View {
                     }
                     Color.clear.frame(height: 8)
                         .id("bottom")
-                        .onAppear { atBottom = true; showNew = false }
-                        .onDisappear { atBottom = false }
                 }
                 .padding(.horizontal, 12)
+                // "at the bottom" is read from the scroll offset, not from whether the last row has been drawn:
+                // a lazy stack draws and drops rows near the edge of the screen, and each flip of that marker
+                // changed state, redrew the list and moved the marker again
+                .background(EdgeWatcher { top, bottom in
+                    atTop = top
+                    atBottom = bottom
+                })
             }
             .defaultScrollAnchor(.bottom)
             .scrollDismissesKeyboard(.interactively)
@@ -315,11 +324,21 @@ private struct MessageList: View {
                     .padding(.bottom, 8)
                 }
             }
+            .onChange(of: atBottom) { _, now in
+                if now { showNew = false }
+            }
+            // reaching the top asks for older messages (once the list has settled)
+            .onChange(of: atTop) { _, now in
+                if now, topArmed, feed.more { Task { await model.loadOlder() } }
+            }
+            .onChange(of: topArmed) { _, armed in
+                if armed, atTop, feed.more { Task { await model.loadOlder() } }
+            }
             // new messages: follow them when the view is at the bottom, otherwise offer the pill
             .onChange(of: items.last?.id) { old, new in
                 guard old != nil, new != nil else { return }
                 if atBottom {
-                    withAnimation { proxy.scrollTo("bottom", anchor: .bottom) }
+                    proxy.scrollTo("bottom", anchor: .bottom)
                 } else if items.last?.pending == nil {
                     showNew = true
                 }
@@ -350,6 +369,53 @@ private struct MessageList: View {
     }
 }
 
+/// Tells its owner whether the scroll view it sits in is at the top and at the bottom (within 40 points),
+/// and only when either changes. It reads the scroll view's offset and sizes directly, so it works the same
+/// on iOS 17.
+private struct EdgeWatcher: UIViewRepresentable {
+    let onChange: (_ top: Bool, _ bottom: Bool) -> Void
+
+    func makeUIView(context: Context) -> Probe { Probe(onChange) }
+    func updateUIView(_ view: Probe, context: Context) { view.onChange = onChange }
+
+    final class Probe: UIView {
+        var onChange: (Bool, Bool) -> Void
+        private var observers: [NSKeyValueObservation] = []
+        private var last: [Bool] = []
+
+        init(_ onChange: @escaping (Bool, Bool) -> Void) {
+            self.onChange = onChange
+            super.init(frame: .zero)
+            isUserInteractionEnabled = false
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            observers = []
+            var up = superview
+            while let view = up, !(view is UIScrollView) { up = view.superview }
+            guard window != nil, let scroll = up as? UIScrollView else { return }
+            let check: (UIScrollView) -> Void = { [weak self] s in self?.check(s) }
+            observers = [
+                scroll.observe(\.contentOffset, options: [.initial]) { s, _ in check(s) },
+                scroll.observe(\.contentSize) { s, _ in check(s) },
+                scroll.observe(\.bounds) { s, _ in check(s) },
+            ]
+        }
+
+        private func check(_ s: UIScrollView) {
+            let top = s.contentOffset.y <= -s.adjustedContentInset.top + 40
+            let bottom = s.contentOffset.y >= s.contentSize.height + s.adjustedContentInset.bottom - s.bounds.height - 40
+            guard [top, bottom] != last else { return }
+            last = [top, bottom]
+            // never change state while SwiftUI is in the middle of a layout pass
+            DispatchQueue.main.async { [weak self] in self?.onChange(top, bottom) }
+        }
+    }
+}
+
 // MARK: - One message
 
 private struct ChatRow: View {
@@ -372,6 +438,7 @@ private struct ChatRow: View {
                     if !m.text.isEmpty || m.edited { text(m) }
                     ForEach(Array(m.files.enumerated()), id: \.offset) { _, f in file(f) }
                     ForEach(Array(m.embeds.enumerated()), id: \.offset) { _, e in embed(e) }
+                    if !m.links.isEmpty { linkButtons(m.links) }
                     if !m.reacts.isEmpty { reactions(m.reacts) }
                 } else if let p = item.pending {
                     if item.showHeader { header(app: false, bot: false) }
@@ -426,18 +493,13 @@ private struct ChatRow: View {
 
     @ViewBuilder private func file(_ f: ChatMessage.Attachment) -> some View {
         if f.isImage, let url = f.url {
-            Button { onImage(url) } label: {
-                RemoteImage(url: url, aspect: aspect(f))
-                    .frame(maxWidth: 240, maxHeight: 240, alignment: .leading)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Picture \(f.name). Opens full size.")
+            ChatPicture(url: url, aspect: aspect(f), label: "Picture \(f.name)", onOpen: { onImage(url) })
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         } else if let url = f.url {
             Link(destination: url) {
                 HStack(spacing: 8) {
                     Image(systemName: "doc")
-                    Text(f.name).lineLimit(1).truncationMode(.middle)
+                    fileName(f)
                     Spacer(minLength: 0)
                     Image(systemName: "arrow.up.right").font(.caption)
                 }
@@ -447,10 +509,22 @@ private struct ChatRow: View {
                 .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .frame(maxWidth: 300)
+            .accessibilityLabel("File \(f.name)" + (ChatText.size(f.size).map { ", \($0)" } ?? ""))
+            .accessibilityHint("Opens the file.")
         } else {
             Label(f.name, systemImage: "doc")
                 .font(.subheadline)
                 .foregroundStyle(Theme.mute)
+        }
+    }
+
+    /// "picks.csv · 1.2 MB": the name gives way first when the row is short.
+    private func fileName(_ f: ChatMessage.Attachment) -> some View {
+        HStack(spacing: 0) {
+            Text(f.name).lineLimit(1).truncationMode(.middle)
+            if let size = ChatText.size(f.size) {
+                Text(" · " + size).foregroundStyle(Theme.mute).lineLimit(1).fixedSize()
+            }
         }
     }
 
@@ -463,6 +537,9 @@ private struct ChatRow: View {
         HStack(spacing: 0) {
             Rectangle().fill(Theme.accent).frame(width: 4)
             VStack(alignment: .leading, spacing: 6) {
+                if let site = e.site {
+                    Text(site).font(.caption2).foregroundStyle(Theme.mute)
+                }
                 if let title = e.title {
                     if let url = e.url {
                         Link(title, destination: url).font(.subheadline.weight(.semibold))
@@ -474,14 +551,16 @@ private struct ChatRow: View {
                     Text(ChatText.attributed(body)).font(.footnote).foregroundStyle(Theme.text.opacity(0.85))
                         .tint(Theme.accent)
                 }
-                if let image = e.image {
-                    Button { onImage(image) } label: {
-                        RemoteImage(url: image, aspect: 16 / 9)
-                            .frame(maxWidth: 260, alignment: .leading)
-                            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                // a card that leads somewhere but has no title to carry the link: the link comes after its text, as on the website
+                if e.title == nil, let url = e.url {
+                    Link(destination: url) {
+                        Text("Open Link").font(.subheadline.weight(.semibold))
+                            .frame(minHeight: 44, alignment: .leading)
                     }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Picture. Opens full size.")
+                }
+                if let image = e.image {
+                    ChatPicture(url: image, aspect: 16 / 9, label: "Picture", onOpen: { onImage(image) })
+                        .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
@@ -491,6 +570,28 @@ private struct ChatRow: View {
         .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .frame(maxWidth: 340, alignment: .leading)
+    }
+
+    /// A bot's link buttons, in a wrapping row. Each opens its address in the browser.
+    private func linkButtons(_ list: [ChatMessage.LinkButton]) -> some View {
+        FlowLayout(spacing: 8) {
+            ForEach(Array(list.enumerated()), id: \.offset) { _, b in
+                Link(destination: b.url) {
+                    HStack(spacing: 6) {
+                        Text(b.label).lineLimit(2).multilineTextAlignment(.leading)
+                        Image(systemName: "arrow.up.right").font(.caption2)
+                    }
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 44)
+                    .background(Theme.fill, in: Capsule())
+                    .overlay(Capsule().stroke(Theme.accent.opacity(0.5), lineWidth: 1))
+                }
+                .accessibilityLabel(b.label)
+                .accessibilityHint("Opens a link.")
+            }
+        }
     }
 
     private func reactions(_ list: [ChatMessage.Reaction]) -> some View {
@@ -528,72 +629,5 @@ private struct ChatRow: View {
                 .fixedSize(horizontal: false, vertical: true)
                 .contextMenu { Button("Remove", role: .destructive) { onDiscard(p.id) } }
         }
-    }
-}
-
-// MARK: - Pictures and layout
-
-/// A picture from an http or https address, drawn at a set shape while it loads.
-private struct RemoteImage: View {
-    let url: URL
-    let aspect: CGFloat
-
-    var body: some View {
-        if let safe = Safe.webURL(url.absoluteString) {
-            AsyncImage(url: safe) { phase in
-                switch phase {
-                case .success(let image):
-                    image.resizable().scaledToFit()
-                case .failure:
-                    placeholder("photo.badge.exclamationmark")
-                default:
-                    placeholder(nil)
-                }
-            }
-        }
-    }
-
-    private func placeholder(_ symbol: String?) -> some View {
-        ZStack {
-            Theme.fill
-            if let symbol { Image(systemName: symbol).foregroundStyle(Theme.mute) } else { ProgressView() }
-        }
-        .aspectRatio(aspect, contentMode: .fit)
-    }
-}
-
-/// A picture at full size, on black. Tap anywhere to close.
-private struct ImageViewer: View {
-    let url: URL
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ZStack(alignment: .topTrailing) {
-            Color.black.ignoresSafeArea()
-            if let safe = Safe.webURL(url.absoluteString) {
-                AsyncImage(url: safe) { phase in
-                    switch phase {
-                    case .success(let image):
-                        image.resizable().scaledToFit()
-                    case .failure:
-                        Text("This picture could not be loaded.").foregroundStyle(.white).padding()
-                    default:
-                        ProgressView().tint(.white)
-                    }
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            Button { dismiss() } label: {
-                Image(systemName: "xmark")
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundStyle(.white)
-                    .frame(width: 44, height: 44)
-                    .background(.white.opacity(0.2), in: Circle())
-            }
-            .padding(12)
-            .accessibilityLabel("Close")
-        }
-        .contentShape(Rectangle())
-        .onTapGesture { dismiss() }
     }
 }

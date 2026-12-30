@@ -73,6 +73,8 @@ struct ChatMessage: Decodable, Identifiable {
         let isImage: Bool
         let w: Double?
         let h: Double?
+        /// Bytes, when the server knows them.
+        let size: Double?
     }
 
     struct Embed {
@@ -80,6 +82,14 @@ struct ChatMessage: Decodable, Identifiable {
         let text: String?
         let url: URL?
         let image: URL?
+        /// The site a link preview came from, like "YouTube".
+        let site: String?
+    }
+
+    /// A link button a bot put under its message.
+    struct LinkButton {
+        let label: String
+        let url: URL
     }
 
     struct Reaction {
@@ -95,6 +105,7 @@ struct ChatMessage: Decodable, Identifiable {
     let reply: Reply?
     let files: [Attachment]
     let embeds: [Embed]
+    let links: [LinkButton]
     let reacts: [Reaction]
 
     init(from decoder: Decoder) throws {
@@ -116,6 +127,7 @@ struct ChatMessage: Decodable, Identifiable {
         }
         files = (c.arr("files") as [FileBox]).map(\.value)
         embeds = (c.arr("embeds") as [EmbedBox]).map(\.value)
+        links = (c.arr("links") as [LinkBox]).compactMap(\.value)
         reacts = (c.arr("reacts") as [ReactBox]).map(\.value).filter { !$0.emoji.isEmpty }
     }
 
@@ -126,7 +138,8 @@ struct ChatMessage: Decodable, Identifiable {
             let name = c.str("name") ?? ""
             let url = Safe.webURL(c.str("url"))
             value = Attachment(url: url, name: name.isEmpty ? (url?.lastPathComponent ?? "File") : name,
-                               isImage: c.str("kind") == "image", w: c.num("w"), h: c.num("h"))
+                               isImage: c.str("kind") == "image", w: c.num("w"), h: c.num("h"),
+                               size: c.num("size").flatMap { $0 >= 0 ? $0 : nil })
         }
     }
 
@@ -136,7 +149,18 @@ struct ChatMessage: Decodable, Identifiable {
             let c = try decoder.container(keyedBy: AnyKey.self)
             func clean(_ s: String?) -> String? { s.flatMap { $0.isEmpty ? nil : $0 } }
             value = Embed(title: clean(c.str("title")), text: clean(c.str("text")),
-                          url: Safe.webURL(c.str("url")), image: Safe.webURL(c.str("image")))
+                          url: Safe.webURL(c.str("url")), image: Safe.webURL(c.str("image")), site: clean(c.str("site")))
+        }
+    }
+
+    /// A button without an http or https address is skipped.
+    private struct LinkBox: Decodable {
+        let value: LinkButton?
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: AnyKey.self)
+            guard let url = Safe.webURL(c.str("url")) else { value = nil; return }
+            let label = (c.str("label") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            value = LinkButton(label: label.isEmpty ? (url.host ?? "Open Link") : label, url: url)
         }
     }
 
@@ -185,11 +209,29 @@ enum ChatText {
         return String(Fmt.gameTime(date).dropLast(3))
     }
 
-    /// `**bold**`, `*italic*`, `` `code` `` and web addresses are drawn; everything else stays plain text.
+    /// `**bold**`, `*italic*`, `` `code` ``, masked links, `<https://…>` and web addresses are drawn; everything
+    /// else stays plain text.
     static func attributed(_ text: String) -> AttributedString {
+        parse(Array(text), emphasis: true)
+    }
+
+    /// Bytes as the contract writes them: "812 B", "1.2 KB", "3 MB", "1.5 GB" (1024s, one decimal, no ".0").
+    static func size(_ bytes: Double?) -> String? {
+        guard let bytes, bytes >= 0 else { return nil }
+        if bytes < 1024 { return "\(Int(bytes)) B" }
+        let units = ["KB", "MB", "GB"]
+        var value = bytes / 1024
+        var unit = 0
+        while (value * 10).rounded() / 10 >= 1024, unit < units.count - 1 { value /= 1024; unit += 1 }
+        let rounded = (value * 10).rounded() / 10
+        let digits = rounded == rounded.rounded() ? String(Int(rounded)) : String(format: "%.1f", rounded)
+        return "\(digits) \(units[unit])"
+    }
+
+    /// `emphasis` is off inside bold and italic text, which only holds links.
+    private static func parse(_ chars: [Character], emphasis: Bool) -> AttributedString {
         var out = AttributedString()
         var plain = ""
-        let chars = Array(text)
         var i = 0
 
         func flush() {
@@ -208,23 +250,35 @@ enum ChatText {
 
         while i < chars.count {
             let ch = chars[i]
-            if ch == "`", let end = find(["`"], from: i + 1), end > i + 1 {
+            if ch == "[", let m = maskedLink(chars, at: i) {
+                flush()
+                var run = AttributedString(m.shown)
+                run.link = m.url
+                out += run
+                i = m.end
+            } else if ch == "<", let m = angleLink(chars, at: i) {
+                flush()
+                var run = AttributedString(m.url.absoluteString)
+                run.link = m.url
+                out += run
+                i = m.end
+            } else if emphasis, ch == "`", let end = find(["`"], from: i + 1), end > i + 1 {
                 flush()
                 var run = AttributedString(String(chars[i + 1..<end]))
                 run.inlinePresentationIntent = .code
                 out += run
                 i = end + 1
-            } else if ch == "*", i + 1 < chars.count, chars[i + 1] == "*",
+            } else if emphasis, ch == "*", i + 1 < chars.count, chars[i + 1] == "*",
                       let end = find(["*", "*"], from: i + 2), end > i + 2 {
                 flush()
-                var run = linked(String(chars[i + 2..<end]))
+                var run = parse(Array(chars[i + 2..<end]), emphasis: false)
                 run.inlinePresentationIntent = .stronglyEmphasized
                 out += run
                 i = end + 2
-            } else if ch == "*", i + 1 < chars.count, !chars[i + 1].isWhitespace, chars[i + 1] != "*",
+            } else if emphasis, ch == "*", i + 1 < chars.count, !chars[i + 1].isWhitespace, chars[i + 1] != "*",
                       let end = find(["*"], from: i + 1), end > i + 1, !chars[end - 1].isWhitespace {
                 flush()
-                var run = linked(String(chars[i + 1..<end]))
+                var run = parse(Array(chars[i + 1..<end]), emphasis: false)
                 run.inlinePresentationIntent = .emphasized
                 out += run
                 i = end + 1
@@ -235,6 +289,90 @@ enum ChatText {
         }
         flush()
         return out
+    }
+
+    /// `[label](https://address)`, also `[label](<https://address>)`, with an optional quoted title after the
+    /// address that is ignored. The label is 1 to 300 characters without square brackets or line breaks.
+    /// `shown` is the label, or the real address when the label looks like a different site's address.
+    private static func maskedLink(_ chars: [Character], at start: Int) -> (shown: String, url: URL, end: Int)? {
+        var i = start + 1
+        var label = ""
+        while i < chars.count, chars[i] != "]" {
+            let c = chars[i]
+            if c == "[" || c == "\n" || c == "\r" || label.count >= 300 { return nil }
+            label.append(c)
+            i += 1
+        }
+        guard i < chars.count, !label.isEmpty, i + 1 < chars.count, chars[i + 1] == "(" else { return nil }
+        i += 2
+        var address = ""
+        if i < chars.count, chars[i] == "<" {
+            i += 1
+            while i < chars.count, chars[i] != ">" {
+                if chars[i].isWhitespace { return nil }
+                address.append(chars[i])
+                i += 1
+            }
+            guard i < chars.count else { return nil }
+            i += 1
+        } else {
+            var depth = 0                        // an address may hold balanced brackets, like a wiki page
+            while i < chars.count {
+                let c = chars[i]
+                if c.isWhitespace { break }
+                if c == "(" { depth += 1 }
+                if c == ")" { if depth == 0 { break }; depth -= 1 }
+                address.append(c)
+                i += 1
+            }
+        }
+        // an optional title in quotes, then the closing bracket
+        while i < chars.count, chars[i] == " " { i += 1 }
+        if i < chars.count, chars[i] == "\"" || chars[i] == "'" {
+            let quote = chars[i]
+            i += 1
+            while i < chars.count, chars[i] != quote, chars[i] != "\n" { i += 1 }
+            guard i < chars.count, chars[i] == quote else { return nil }
+            i += 1
+            while i < chars.count, chars[i] == " " { i += 1 }
+        }
+        guard i < chars.count, chars[i] == ")", !address.contains(where: \.isWhitespace),
+              let url = Safe.webURL(address) else { return nil }
+        let shown = looksLikeOtherSite(label, url) ? url.absoluteString : label
+        return (shown, url, i + 1)
+    }
+
+    /// The contract's rule for a label that "looks like a web address": all of it is an optional http:// or
+    /// https://, a host of parts (letters, digits, hyphens, underscores) joined by dots whose last part is two or
+    /// more letters, then nothing or one of / : ? # and anything without spaces. "v1.2" is a word, "example.com/x"
+    /// an address. The website uses the same pattern.
+    private static let addressLike = try? NSRegularExpression(
+        pattern: "^(?:https?://)?((?:[A-Za-z0-9_-]+\\.)+[A-Za-z]{2,})(?:[/:?#]\\S*)?$", options: [.caseInsensitive])
+
+    /// True when the label looks like a web address and its host is not the address's own host (lower case, a
+    /// leading "www." dropped), so a link cannot pretend to lead somewhere else.
+    private static func looksLikeOtherSite(_ label: String, _ url: URL) -> Bool {
+        let text = label.trimmingCharacters(in: .whitespacesAndNewlines)
+        let ns = text as NSString
+        guard let m = addressLike?.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)), m.numberOfRanges > 1 else { return false }
+        func plainHost(_ h: String) -> String {
+            let l = h.lowercased()
+            return l.hasPrefix("www.") ? String(l.dropFirst(4)) : l
+        }
+        return plainHost(ns.substring(with: m.range(at: 1))) != plainHost(url.host ?? "")
+    }
+
+    /// `<https://address>`, drawn without the brackets.
+    private static func angleLink(_ chars: [Character], at start: Int) -> (url: URL, end: Int)? {
+        var i = start + 1
+        var address = ""
+        while i < chars.count, chars[i] != ">" {
+            if chars[i].isWhitespace || chars[i] == "<" { return nil }
+            address.append(chars[i])
+            i += 1
+        }
+        guard i < chars.count, let url = Safe.webURL(address) else { return nil }
+        return (url, i + 1)
     }
 
     private static let detector = try? NSDataDetector(types: NSTextCheckingResult.CheckingType.link.rawValue)
@@ -356,7 +494,7 @@ final class ChatModel: ObservableObject {
         let have = feeds[ch]?.loaded == true ? feeds[ch]?.v : nil
         do {
             let r = try await API.shared.chatMessages(channel: ch, have: have)
-            notice = nil
+            if notice != nil { notice = nil }       // assigning the same value still redraws the whole list
             guard !r.same else { return }
             apply(r, to: ch)
         } catch is CancellationError {

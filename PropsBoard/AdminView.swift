@@ -88,23 +88,30 @@ final class AdminModel: ObservableObject {
         } catch {
             notice = Notice(text: Self.sentence(error), ok: false)
         }
-        if discordOn, settings?.chat == true {
-            do {
-                let r = try await API.shared.adminChannels()
-                channels = r.channels
-                roles = r.roles
-                channelsFailed = false
-                if setup.shown { await setup.run() }      // a result already on screen is brought up to date
-            } catch is CancellationError {
-            } catch {
-                channels = []
-                roles = []
-                channelsFailed = true
-                if case APIError.http(_, let word) = error, word == "discord" { await setup.run() }
-            }
-        }
+        if discordOn, settings?.chat == true { await loadChannels() }
         // no requests is the usual case; a failure here just leaves the section out, as on the website
         requests = passwordsOn ? ((try? await API.shared.adminRequests()) ?? []) : []
+    }
+
+    /// The channel list. After a failed read the setup check runs by itself; when it finds nothing wrong the
+    /// failure was only a blip, so the list is asked for once more. A failed check left on screen is run again
+    /// once the list loads, so the two cards never disagree.
+    func loadChannels(again: Bool = false) async {
+        do {
+            let r = try await API.shared.adminChannels()
+            channels = r.channels
+            roles = r.roles
+            channelsFailed = false
+            if setup.shown, setup.answer?.ok != true { await setup.run() }
+        } catch is CancellationError {
+        } catch {
+            channels = []
+            roles = []
+            channelsFailed = true
+            guard case APIError.http(_, let word) = error, word == "discord" else { return }
+            await setup.run()
+            if setup.answer?.ok == true, !again { await loadChannels(again: true) }
+        }
     }
 
     func setPasswordLogin(_ on: Bool) async {
@@ -645,8 +652,13 @@ struct AdminView: View {
         return VStack(alignment: .leading, spacing: 4) {
             CardTitle(text: "Chat Channels")
             if model.channelsFailed {
-                Text("The bot could not read your server. Discord Setup above shows why.")
+                Text(model.setup.answer?.ok == true ? ChannelText.didNotLoad : ChannelText.cannotRead)
                     .font(.system(size: 13)).foregroundStyle(Theme.mute)
+                Button(ChannelText.tryAgain) { Task { await model.loadChannels() } }
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.accent)
+                    .buttonStyle(.plain)
+                    .frame(minHeight: 44)
             } else {
                 Text(ChannelText.note)
                     .font(.system(size: 12))
@@ -704,6 +716,9 @@ struct AdminView: View {
         static let done = "Done"
         static let tickNone = "Tick no role to let in everyone who can see the channel in Discord."
         static let noRoles = "Your server has no roles to pick yet. Make them in Discord under Server Settings, Roles."
+        static let cannotRead = "The bot could not read your server. Discord Setup above shows why."
+        static let didNotLoad = "The channel list did not load."
+        static let tryAgain = "Try Again"
     }
 
     /// The roles' names joined by commas; Everyone with none picked, or the lost-role sentence.

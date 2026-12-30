@@ -15,6 +15,7 @@ struct DetailView: View {
     @State private var showTeamInfo = false
     @State private var showFilters = false
     @State private var showMatchup = false
+    @State private var showPosRank = false
     @State private var gamePage: GameRoute?
     /// a college Team page, opened from the team name at the top of the card
     @State private var collegeTeam: CollegeTeamRoute?
@@ -67,7 +68,7 @@ struct DetailView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                StatisticsCard(m: m, siblings: siblings, onMatchup: { showMatchup = true }, onGame: { openGame($0, bar: $1) })
+                StatisticsCard(m: m, siblings: siblings, onMatchup: { showMatchup = true }, onPosRank: { showPosRank = true }, onGame: { openGame($0, bar: $1) })
                 CollegeFilterCard(m: m)
                 SoccerFilterCard(m: m)
                 FormCard(m: m)
@@ -114,6 +115,9 @@ struct DetailView: View {
         .navigationDestination(isPresented: $showMatchup) {
             if m.row.sport == "NCAAB", let c = m.college { CollegeMatchupPage(m: m, c: c) }
             else if let h = m.hockey { HockeyMatchupPage(m: m, h: h) }
+        }
+        .navigationDestination(isPresented: $showPosRank) {
+            if let c = m.posRank { PosRankPage(card: c, ownName: m.displayName) }
         }
         .navigationDestination(item: $collegeTeam) { CollegeTeamPage(key: $0.key) }
         .navigationDestination(item: $gamePage) { GamePage(model: $0.model) }
@@ -292,6 +296,8 @@ struct StatisticsCard: View {
     let siblings: [Prop]
     /// opens the NHL Matchup page, from the tile beside the hit rate
     var onMatchup: () -> Void = {}
+    /// opens the NHL Pos Rank screen, from the tile beside Matchup
+    var onPosRank: () -> Void = {}
     /// asks for the page of the game behind a bar (NHL, NBA and NFL); false when that bar is known to have none
     var onGame: (GamePageArgs, Int) -> Bool = { _, _ in false }
     @EnvironmentObject private var ref: RefData
@@ -413,7 +419,9 @@ struct StatisticsCard: View {
             }
             return nil
         }()
-        return HStack(alignment: tile == nil ? .lastTextBaseline : .center, spacing: 8) {
+        // a goalie has no Matchup tile but still has the Pos Rank tile
+        let rankTile: PosRankCard? = m.row.sport == "NHL" ? m.posRank : nil
+        return HStack(alignment: tile == nil && rankTile == nil ? .lastTextBaseline : .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("\(m.shortLabel(m.window)) Hit Rate")
                     .font(.system(size: 12, weight: .medium))
@@ -426,7 +434,7 @@ struct StatisticsCard: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
-            if tile != nil || posRank != nil {
+            if tile != nil || posRank != nil || rankTile != nil {
                 // on a narrow phone the two numbers stack, so the tile never crowds them
                 ViewThatFits(in: .horizontal) {
                     averageAndMedian(stacked: false)
@@ -435,6 +443,8 @@ struct StatisticsCard: View {
             } else {
                 averageAndMedian(stacked: false)
             }
+            // the same order as the website: Pos Rank, then Matchup in the corner where it has always been
+            if let rankTile { PosRankTile(card: rankTile, action: onPosRank) }
             if let tile { tile }
         }
     }

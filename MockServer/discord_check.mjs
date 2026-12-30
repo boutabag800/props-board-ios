@@ -304,7 +304,7 @@ try {
   const ms = first.json.messages, v = first.json.v;
   const asc = ms.every((m, i) => i === 0 || (BigInt(m.id) > BigInt(ms[i - 1].id) && m.ts >= ms[i - 1].ts));
   check('messages: latest 50, oldest first, with v', first.status === 200 && ms.length === 50 && first.json.more === true && first.json.oldest === ms[0].id && typeof v === 'string' && asc);
-  const shape = m => ['id', 'ts', 'edited', 'author', 'text', 'reply', 'files', 'embeds', 'reacts'].every(k => k in m) && ['id', 'name', 'avatar', 'bot', 'app'].every(k => k in m.author) && typeof m.edited === 'boolean';
+  const shape = m => ['id', 'ts', 'edited', 'author', 'text', 'reply', 'files', 'embeds', 'links', 'reacts'].every(k => k in m) && m.files.every(f => 'size' in f) && m.embeds.every(e => 'site' in e) && m.links.every(l => l.label && l.url) && ['id', 'name', 'avatar', 'bot', 'app'].every(k => k in m.author) && typeof m.edited === 'boolean';
   check('messages: MESSAGE shape', ms.every(shape));
   check('newest seeded message is a few minutes older than the server start', Date.parse(ms[ms.length - 1].ts) < spawnedAt - 2 * 60e3 && Date.parse(ms[ms.length - 1].ts) > spawnedAt - 15 * 60e3, ms[ms.length - 1].ts);
   r = await get(C[0], `/api/chat/messages?channel=${gen}&have=${v}`);
@@ -334,6 +334,23 @@ try {
   check('content: an image attachment with size', g.some(m => m.files.some(f => f.kind === 'image' && f.w > 0 && f.h > 0 && /\/__img\//.test(f.url))));
   check('content: another file', g.some(m => m.files.some(f => f.kind === 'file' && f.name)));
   check('content: an embed from a bot', g.some(m => m.author.bot && m.embeds.length && m.embeds[0].title && m.embeds[0].url && m.embeds[0].image && ['title', 'text', 'url', 'image'].every(k => k in m.embeds[0])));
+  check('content: a file with a size in bytes, and an image whose size is null', g.some(m => m.files.some(f => f.kind === 'file' && f.size === 1258291)) && g.some(m => m.files.some(f => f.kind === 'image' && f.size === null)));
+  check('content: link buttons on a bot message', g.some(m => m.author.bot && m.links.length >= 2 && m.links.every(l => typeof l.label === 'string' && typeof l.url === 'string')));
+  check('content: an embed with a site name and a titled url', g.some(m => m.embeds.some(e => e.site && e.title && e.url && e.text && e.image)));
+  check('content: an embed with a url and text but no title', g.some(m => m.embeds.some(e => e.url && !e.title && e.text)));
+  check('content: masked links, an angle-bracket address and a deceptive label', g.some(m => /\[[^\]]+\]\(https:\/\/[^)]+\)/.test(m.text) && /<https:\/\/[^>]+>/.test(m.text) && /\[https:\/\/safe\.example\.com\]\(https:\/\/other\.example\.net/.test(m.text)));
+  check('content: the new messages are inside the newest 50 of general', ['links', 'size', 'site'].every(k => ms.some(m => k === 'links' ? m.links.length : k === 'size' ? m.files.some(f => f.size) : m.embeds.some(e => e.site))));
+  // the picture helper: ?fail=2&k=<key> answers 500 twice per key, then loads; another key starts its own count
+  const imgGet = async (p) => { const x = await fetch(BASE + p); return { status: x.status, type: x.headers.get('content-type') }; };
+  const f1 = await imgGet('/__img/photo.png?fail=2&k=check-a'), f2 = await imgGet('/__img/photo.png?fail=2&k=check-a'), f3 = await imgGet('/__img/photo.png?fail=2&k=check-a'), f4 = await imgGet('/__img/photo.png?fail=2&k=check-b');
+  check('image helper: fails the first two requests with 500, then loads; counted per key', f1.status === 500 && f2.status === 500 && f3.status === 200 && f3.type === 'image/png' && f4.status === 500);
+  check('image helper: a plain picture is unaffected', (await imgGet('/__img/photo.png')).status === 200);
+  // which pictures were asked for: counted per picture (and key), avatars left out; ?clear=1 empties the list
+  await fetch(BASE + '/__img/avatar-1.png');
+  const seen1 = await (await fetch(BASE + '/__seen')).json();
+  check('picture log: each picture with how often it was asked for, failed tries included, avatars left out', seen1.pictures && seen1.pictures['photo:check-a'] === 3 && seen1.pictures['photo:check-b'] === 1 && seen1.pictures.photo === 1 && !Object.keys(seen1.pictures).some(k => k.startsWith('avatar')), JSON.stringify(seen1));
+  const seen2 = await (await fetch(BASE + '/__seen?clear=1')).json();
+  check('picture log: clear=1 empties it', seen2.pictures && Object.keys(seen2.pictures).length === 0);
   check('content: reactions', g.some(m => m.reacts.length && m.reacts[0].emoji && m.reacts[0].n > 0));
   check('content: an edited message', g.some(m => m.edited));
   check('content: one very long message (near 2,000 characters)', g.some(m => m.text.length >= 1900 && m.text.length <= 2000));
@@ -444,6 +461,13 @@ try {
   check('setup check, both values wrong: secret refused, token holds a secret, the rest not checked', r.json.checks[0].why === 'refused' && r.json.checks[1].why === 'secret' && r.json.checks[2].ok === null && r.json.checks[3].ok === null && (await get(ADM, '/api/admin/chat/channels')).status === 502, JSON.stringify(r.json));
   await get(anon, '/__discord?setup=ok');
   check('setup check back to ok: all good and the channel list answers again', (await get(ADM, '/api/admin/discord/check')).json.ok === true && (await get(ADM, '/api/admin/chat/channels')).status === 200);
+  // a momentary failure of the channel list (the Dashboard asks again when the setup check finds nothing wrong)
+  await get(anon, '/__discord?blip=2');
+  r = await get(ADM, '/api/admin/chat/channels');
+  check('blip: the channel list answers 502 discord', r.status === 502 && r.json.error === 'discord');
+  check('blip: the setup check still passes meanwhile', (await get(ADM, '/api/admin/discord/check')).json.ok === true);
+  check('blip: the second read fails too, the third works', (await get(ADM, '/api/admin/chat/channels')).status === 502 && (await get(ADM, '/api/admin/chat/channels')).status === 200);
+  check('blip: saving is not affected', (await post(ADM, '/api/admin/chat/channels', { ids: (await get(ADM, '/api/admin/chat/channels')).json.channels.filter(c => c.on).map(c => c.id) })).status === 200);
   await get(anon, '/__discord?on=0');
   r = await get(ADM, '/api/admin/discord/check');
   check('setup check: Discord off is 503 off', r.status === 503 && r.json.error === 'off');

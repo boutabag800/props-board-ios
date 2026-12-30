@@ -18,6 +18,7 @@ import { makeDiscord } from './discord.mjs';
 import { makeGameApi } from './game.mjs';
 import { makeLeaderboard } from './leaderboard.mjs';
 import { makeCollegeApi } from './college.mjs';
+import { makePosRankApi } from './posrank.mjs';
 import { SOCCER, SOCCER_SCHEDULE, SOCCER_SEASON_GAMES, SOCCER_GAP_DAYS, SOCCER_ROLES, SOCCER_NO_NUMBERS, SOCCER_LINE, soccerLeague, soccerPool, soccerBase, soccerGame, soccerKey, makeSoccerApi } from './soccer.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SEED = JSON.parse(fs.readFileSync(path.join(HERE, 'seed.json'), 'utf8'));
@@ -35,6 +36,7 @@ const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const median = a => { if (!a.length) return 0; const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
 const mean = a => a.length ? a.reduce((p, c) => p + c, 0) / a.length : 0;
 const round1 = v => Math.round(v * 10) / 10;
+const nhlId = p => 8470000 + hash(p.name) % 9000;                 // a skater's id: the shot table and the position tables (posrank.mjs) share it
 const norm = s => String(s || '').toLowerCase().replace(/[^a-z]/g, '');
 
 // ---------- leagues ----------
@@ -338,8 +340,8 @@ function propsQuery(q, watch) {
     if (x == null && y == null) return 0; if (x == null) return 1; if (y == null) return -1;
     return (typeof x === 'number' ? x - y : String(x).localeCompare(String(y))) * sign || a.player.localeCompare(b.player);
   });
-  const limit = clamp(Number(q.get('limit')) || 200, 1, 500);
-  return { rows: rows.slice(0, limit).map(r => publicRow(r, side)), total: rows.length };
+  const limit = clamp(Number(q.get('limit')) || 200, 1, 500), offset = Math.max(0, Math.floor(Number(q.get('offset')) || 0));   // at most 500 rows a page, like the real server
+  return { rows: rows.slice(offset, offset + limit).map(r => publicRow(r, side)), total: rows.length };
 }
 
 function detail(q) {
@@ -463,6 +465,7 @@ const metaDay = meta => {                                          // "12/27|vs|
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 };
 const gameApi = makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNameOnce, norm });   // /api/game: see game.mjs
+const posRankApi = makePosRankApi({ PLAYERS, NHL, rng, hash, norm, nhlId, START });   // nhlrc, nhlrl, nhlrr, nhlrd, nhlrg in /api/dvp: see posrank.mjs
 const collegeApi = makeCollegeApi({ PLAYERS, LEAGUE, SCHEDULE, rng, hash, clamp, metaDay, makeNameOnce, norm, getShort: () => shortSeason });   // college tables in /api/dvp: see college.mjs
 
 const soccerApi = makeSoccerApi({ PLAYERS, SCHEDULE, rng, hash, metaDay, getShort: () => shortSeason });   // soccer tables in /api/dvp: see soccer.mjs
@@ -595,7 +598,7 @@ function nhlSkater(p) {
     const on = Math.round(1 + 3 * r()), bl = Math.round(on * (isD ? 0.8 : 0.4)), mi = Math.round(on * 0.5);
     return [isoDay(250 + i * 9), i % 3 === 0 && foe ? foe : NHL[Math.floor(r() * NHL.length)].ab, spread9(r, on + bl + mi, shape), on, bl, mi, spread9(r, r() < 0.3 ? 1 : 0, GOAL_SHAPE)];
   }).filter(x => x[1] !== p.team);
-  return { sp: 'NHL', id: 8470000 + hash(p.name) % 9000, n: p.name, t: p.team, pos: code, hs: '', u: isoDay(1), season: '26/27', g, p: old };
+  return { sp: 'NHL', id: nhlId(p), n: p.name, t: p.team, pos: code, hs: '', u: isoDay(1), season: '26/27', g, p: old };
 }
 function nhlClub(t) {
   const r = rng('nhlclub' + t.ab), rk = () => 1 + Math.floor(r() * 32);
@@ -720,7 +723,8 @@ const server = http.createServer(async (req, res) => {
     case '/api/dvp': {
       const sp = q.get('sport'), real = collegeReal(sp), cb = real !== undefined ? real : collegeApi(sp);   // cbx and cbt<team>: the college tables
       const sr = soccerReal(sp), sc0 = sr !== undefined ? sr : soccerApi(sp), sc = noSoccerTables && sc0 !== undefined ? null : sc0;                               // scx and scp<sport><player>: the soccer tables
-      return send(res, 200, { dvp: norm(sp) === 'nhlx' ? realTable('dvp_nhlx') ?? NHL_LEAGUE.league : cb !== undefined ? cb : sc !== undefined ? sc : DVP[sp] ?? null });
+      const pr = posRankApi(sp);                                                                                                                                  // nhlr<c|l|r|d|g>: the NHL position tables
+      return send(res, 200, { dvp: pr !== undefined ? realTable('dvp_' + norm(sp)) ?? pr : norm(sp) === 'nhlx' ? realTable('dvp_nhlx') ?? NHL_LEAGUE.league : cb !== undefined ? cb : sc !== undefined ? sc : DVP[sp] ?? null });
     }
     case '/api/grouppicks': {
       const picks = {};

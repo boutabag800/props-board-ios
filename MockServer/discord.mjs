@@ -21,7 +21,7 @@ export function makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey }
   const APP_URL = 'propsboard://auth';
 
   // ---------- switches (test helpers) ----------
-  const S = { discord: true, chat: true, down: false, discordDown: false, passwords: true, gapMs: 2000, chosen: null, view: {}, setup: 'ok' };
+  const S = { discord: true, chat: true, down: false, discordDown: false, passwords: true, gapMs: 2000, chosen: null, view: {}, setup: 'ok', blip: 0 };
 
   // ---------- small local pictures ----------
   const COLORS = [[88, 101, 242], [237, 66, 69], [60, 190, 110], [230, 190, 40], [235, 69, 158], [26, 160, 190], [243, 140, 20], [155, 89, 182], [52, 120, 219], [110, 120, 125], [200, 90, 60], [90, 160, 60]];
@@ -33,11 +33,19 @@ export function makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey }
     return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
   }
   const IMAGES = {};
+  const failCount = new Map();
   COLORS.forEach((c, k) => { IMAGES[`avatar-${k}`] = () => png(64, 64, (x, y) => (Math.hypot(x - 31.5, y - 31.5) < 16 ? [255, 255, 255] : c)); });
   IMAGES.server = () => png(64, 64, (x, y) => ((x >> 3) + (y >> 3)) % 2 ? [30, 60, 120] : [60, 110, 190]);
   IMAGES.photo = () => png(320, 200, (x, y) => [40 + (x * 180 / 320) | 0, 90 + (y * 120 / 200) | 0, 200 - (x * 90 / 320) | 0]);
   IMAGES.embed = () => png(200, 100, (x, y) => [230 - (x >> 1), 140 + (y >> 1), 60 + (x >> 2)]);
-  const imageCache = new Map();
+  // pictures the size bots really post: a table as a wide strip, as a tall sheet and as a full page, and a square logo
+  const sheet = (w, h, row, col) => () => png(w, h, (x, y) => (y < row ? [34, 40, 49] : x % col === 0 || y % row === 0 ? [150, 156, 164]
+    : x > w * 0.62 && ((x / col | 0) * 7 + (y / row | 0) * 13) % 5 === 0 ? [232, 150, 150] : x > w * 0.62 && ((x / col | 0) * 3 + (y / row | 0) * 11) % 4 === 0 ? [160, 220, 170] : [236, 238, 241]));
+  IMAGES.wide = sheet(661, 298, 21, 47);
+  IMAGES.tall = sheet(661, 1387, 21, 47);
+  IMAGES.sheet = sheet(1325, 1906, 24, 66);
+  IMAGES.logo = () => png(512, 512, (x, y) => (Math.hypot(x - 256, y - 256) > 250 ? [255, 255, 255] : x > 170 && x < 240 ? [250, 210, 30] : Math.hypot(x - 250, y - 220) < 110 && x >= 240 ? [250, 210, 30] : [12, 12, 14]));
+  const imageCache = new Map(), seen = new Map();
   const CSV = 'player,stat,line,side\nDane Sterling,points,24.5,over\nAvery Northcott,rebounds,8.5,over\nCal Radcliff,assists,6.5,under\n';
 
   // ---------- the four people, and a few more members who only chat ----------
@@ -130,7 +138,7 @@ export function makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey }
   })();
 
   const START_T = Date.now() - 4 * 60e3;                 // the newest made-up message is a few minutes older than the server
-  const bare = (a, extra = {}) => ({ author: a, app: false, edited: false, text: '', reply: null, files: [], embeds: [], reacts: [], ...extra });
+  const bare = (a, extra = {}) => ({ author: a, app: false, edited: false, text: '', reply: null, files: [], embeds: [], links: [], reacts: [], ...extra });
   function build(ch, n, templates, authors, specials) {
     const span = 3 * 86400e3, times = Array.from({ length: n }, () => r()).sort((a, b) => a - b).map(u => START_T - span + u * span);
     times[n - 1] = START_T - 20e3 * (ch.id.slice(-1) === '1' ? 1 : 7);
@@ -160,6 +168,22 @@ export function makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey }
     100: { author: BOT, text: '', embeds: [{ title: 'Injury Update', text: null, url: null, image: null }] },
     110: { text: 'Quick poll: do you like the new layout? Reply with a number from 1 to 5.', reacts: [{ emoji: '1️⃣', n: 2 }, { emoji: '4️⃣', n: 6 }, { emoji: '5️⃣', n: 4 }] },
     120: (m, ms) => ({ reply: { name: ms[117].author.name, text: ms[117].text.slice(0, 120) }, text: 'Agreed, that is where I landed too.' }),
+    // the newest page ends on the kinds of message a real server's bots post: two pictures on one message, a card
+    // whose text holds a web address above a picture, and a full-page picture; the pictures arrive slowly
+    183: { author: BOT, text: 'Tonight in two charts.\n\n🔥 Consistent last 10 form\n\nThis is not a normal slate.\n\n💧 @TheBoard\n@everyone',
+      files: [{ url: '/__img/wide.png?ms=900', name: 'slate-top.png', kind: 'image', w: 661, h: 298 }, { url: '/__img/tall.png?ms=1500', name: 'slate-full.png', kind: 'image', w: 661, h: 1387 }] },
+    185: { author: BOT, text: '💎 Unlock more with Premium', embeds: [{ title: '🔥 Unlock Your Edge', url: null, image: '/__img/logo.png?ms=700',
+      text: 'Get the whole board and unlock:\n🧠 All models\n📊 Advanced stats and hit-rate charts\n💬 Every premium chat\n\n✨ Go to the subscription page: https://example.com/m/100368054922903968' }] },
+    // links and attachments as the contract describes them: masked links, an angle-bracket address, a masked link
+    // that lies about where it leads, link buttons, a card with a site name, a card with only an address, a file
+    // with a size, and a picture that fails twice before it loads
+    150: { author: DAX, text: 'Read [the odds page](https://example.com/odds) first, the rules are at <https://example.com/rules>, and **[bold link](https://example.com/bold)** works too. This one is not what it says: [https://safe.example.com](https://other.example.net/login). Plain `code`, *italic* and https://example.com/bare stay as they were.' },
+    155: { author: BOT, text: 'The lines are live for tonight.', links: [{ label: 'Open Board', url: 'https://example.com/board' }, { label: 'Join Premium', url: 'https://example.com/premium' }, { label: 'Read The Rules', url: 'https://example.com/rules' }, { label: 'Broken Button', url: 'ftp://example.com/no' }] },
+    160: { author: BOT, text: '', embeds: [{ site: 'Example News', title: 'Dane Sterling Is Questionable Tonight', url: 'https://example.com/news/sterling', text: 'Read the full report on [the team site](https://example.com/team) before the lines move.', image: '/__img/embed.png?ms=600' }] },
+    165: { author: EMB, text: 'https://example.com/preview', embeds: [{ title: null, text: 'A preview that only has a short description and an address.', url: 'https://example.com/preview', image: null, site: null }] },
+    170: { author: EMB, text: 'Two files for the week.', files: [{ url: '/__file/picks.csv', name: 'picks.csv', kind: 'file', w: null, h: null, size: 1258291 }, { url: '/__file/picks.csv', name: 'notes.txt', kind: 'file', w: null, h: null, size: 812 }] },
+    175: { author: DAX, text: 'This picture fails twice first.', files: [{ url: '/__img/photo.png?fail=2&k=retry-photo', name: 'late-slip.png', kind: 'image', w: 320, h: 200 }] },
+    187: { author: BOT, text: 'The full sheet for today.', files: [{ url: '/__img/sheet.png?ms=1800', name: 'sheet.png', kind: 'image', w: 1325, h: 1906 }], reacts: [{ emoji: '❤️', n: 1 }] },
   });
   build(PIC, 110, T_PICKS, [...OTHERS, ...PEOPLE.slice(0, 3)], {
     20: { author: BOT, text: '', embeds: [{ title: 'Daily Picks', text: 'Three overs and one under are on the board today.', url: 'https://example.com/picks', image: null }] },
@@ -181,14 +205,15 @@ export function makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey }
     id: m.id, ts: new Date(m.ts).toISOString(), edited: !!m.edited,
     author: { id: m.author.id, name: m.author.name, avatar: abs(o, m.author.avatar), bot: !!m.author.bot, app: !!m.app },
     text: m.text, reply: m.reply || null,
-    files: m.files.map(f => ({ url: abs(o, f.url), name: f.name, kind: f.kind, w: f.w, h: f.h })),
-    embeds: m.embeds.map(e => ({ title: e.title ?? null, text: e.text ?? null, url: e.url ?? null, image: abs(o, e.image) })),
+    files: m.files.map(f => ({ url: abs(o, f.url), name: f.name, kind: f.kind, w: f.w, h: f.h, size: f.size ?? null })),
+    embeds: m.embeds.map(e => ({ title: e.title ?? null, text: e.text ?? null, url: e.url ?? null, image: abs(o, e.image), site: e.site ?? null })),
+    links: (m.links || []).map(l => ({ label: l.label, url: l.url })),
     reacts: m.reacts,
   });
   // a made-up member posts in the first channel every 20 seconds, so new messages arrive while a client watches
   const HELLOS = ['Anyone watching the early game?', 'Checking the board again.', 'That last line moved fast.', 'Who has a pick for the late game?', 'Quiet night so far.', 'Still waiting on the lineups.', 'Good luck everyone.', 'Is the odds page loading for you?'];
   let hello = 0;
-  setInterval(() => { GEN.msgs.push({ ...bare(CASS), id: nextId(Date.now()), ts: Date.now(), text: `${HELLOS[hello++ % HELLOS.length]} (${hello})`, chid: GEN.id }); GEN.rev++; }, 20e3).unref();
+  setInterval(() => { GEN.msgs.push({ ...bare(CASS), id: nextId(Date.now()), ts: Date.now(), text: `${HELLOS[hello++ % HELLOS.length]} (${hello})`, chid: GEN.id }); GEN.rev++; }, Number(process.env.MOCK_POST_MS) || 20e3).unref();
 
   // ---------- accounts, sessions, picks ----------
   const users = new Map(), states = new Map(), sessions = new Map();
@@ -356,7 +381,9 @@ ${links}
         if (!(q.get('setup') in SETUPS)) { send(res, 400, { error: 'setup must be one of ' + Object.keys(SETUPS).join(', ') }); return true; }
         S.setup = q.get('setup');
       }
-      note(res, `Discord sign-in is ${S.discord ? 'on' : 'off'}${S.discordDown ? ' but not answering' : ''}, setup check: ${S.setup}`); return true;
+      // blip=N: the next N reads of the Dashboard's channel list fail as a momentary Discord error would, while the setup check stays good
+      if (q.has('blip')) S.blip = Math.max(0, Math.min(20, Number(q.get('blip')) || 0));
+      note(res, `Discord sign-in is ${S.discord ? 'on' : 'off'}${S.discordDown ? ' but not answering' : ''}, setup check: ${S.setup}${S.blip ? ', channel-list blips left: ' + S.blip : ''}`); return true;
     }
     if (route === '/__chat') {
       if (q.has('on')) S.chat = q.get('on') !== '0';
@@ -375,11 +402,23 @@ ${links}
       note(res, 'roles now: ' + (ROLES.map(r => r.name).join(', ') || 'none')); return true;
     }
     if (route === '/__passwords') { if (q.has('on')) S.passwords = q.get('on') !== '0'; note(res, `password sign-in is ${S.passwords ? 'on' : 'off'}`); return true; }
+    // /__seen lists the pictures a client has asked for since the mock started (or since /__seen?clear=1), with how often
+    if (route === '/__seen' && get) { if (q.has('clear')) seen.clear(); send(res, 200, { pictures: Object.fromEntries(seen) }); return true; }
     if (route.startsWith('/__img/') && get) {
       const name = route.slice(7).replace(/\.png$/, '');
       if (!IMAGES[name]) { send(res, 404, { error: 'not found' }); return true; }
+      if (!name.startsWith('avatar-') && name !== 'server') { const k = name + (q.get('k') ? ':' + q.get('k') : ''); seen.set(k, (seen.get(k) || 0) + 1); }
       if (!imageCache.has(name)) imageCache.set(name, IMAGES[name]());
-      res.writeHead(200, { 'content-type': 'image/png', 'cache-control': 'max-age=3600' }); res.end(imageCache.get(name)); return true;
+      // ?ms=900 answers that much later and is never kept by the client, like a picture coming over a slow connection
+      // ?fail=2&k=<key> answers 500 to the first two requests with that key and loads after, to try "Tap To Retry"
+      if (q.has('fail')) {
+        const key = (q.get('k') || name) + '|' + name, n = (failCount.get(key) || 0) + 1;
+        failCount.set(key, n);
+        if (n <= (Number(q.get('fail')) || 0)) { send(res, 500, { error: 'mock failure ' + n }); return true; }
+      }
+      const wait = Math.max(0, Math.min(8000, Number(q.get('ms')) || 0));
+      setTimeout(() => { res.writeHead(200, { 'content-type': 'image/png', 'cache-control': wait ? 'no-store' : 'max-age=3600' }); res.end(imageCache.get(name)); }, wait);
+      return true;
     }
     if (route === '/__file/picks.csv' && get) { res.writeHead(200, { 'content-type': 'text/csv', 'content-disposition': 'attachment; filename="picks.csv"' }); res.end(CSV); return true; }
     if (route === '/auth/config' && get) { send(res, 200, { discord: S.discord, password: S.passwords, chat: S.discord && S.chat, board: true }); return true; }
@@ -470,6 +509,7 @@ ${links}
     if (route === '/api/admin/chat/channels' && (get || req.method === 'POST')) {
       if (!(S.discord && S.chat)) return send(res, 503, { error: 'off' });
       if (S.down || botBroken()) return send(res, 502, { error: 'discord' });
+      if (get && S.blip > 0) { S.blip--; return send(res, 502, { error: 'discord' }); }
       if (get) return send(res, 200, adminChannels());
       const b = await readBody(req);
       if (!Array.isArray(b.ids)) return send(res, 400, { error: 'ids is required' });
