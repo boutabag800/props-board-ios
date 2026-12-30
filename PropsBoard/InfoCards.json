@@ -1,0 +1,647 @@
+{
+  "note": "The text behind every card's i button, shared word for word by the iPhone app and the website. Placeholders: {player} {last} {opp} {team} {stat} {line} {side} {group}. Legend items: m = up | down | dot | bar (w = how full, 0 to 1), c = good | bad | mid | mute | green | orange | blue.",
+  "cards": [
+    {
+      "key": "stats",
+      "title": "Hit Rate",
+      "sections": [
+        {
+          "h": "Hit Rate",
+          "t": "How often {player} finished {side} {line} {stat} in the games counted. The large number is the window picked at the top of the card, and the row under it shows every other window."
+        },
+        {
+          "h": "Line, Over And Under",
+          "t": "Switch between the main line and its alternate lines, and between Over and Under. Every number on the card follows what you pick."
+        },
+        {
+          "h": "The Chart",
+          "t": "One bar for each game, oldest on the left. The line across it is the prop's line, and the tinted band is where a game counts as a hit.",
+          "l": [
+            {
+              "m": "dot",
+              "c": "good",
+              "t": "A game that hit"
+            },
+            {
+              "m": "dot",
+              "c": "bad",
+              "t": "A game that missed"
+            }
+          ]
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A hit rate is only as good as the games behind it. Compare the short windows with the season: a change in role or form shows up in L5 and L10 before the season number moves."
+        }
+      ]
+    },
+    {
+      "key": "form",
+      "title": "Form",
+      "sections": [
+        {
+          "h": "Form",
+          "t": "One sentence for the window on screen: how many of those games {last} finished {side} {line}. It counts the same games as the hit rate above it, after any game filters."
+        },
+        {
+          "h": "Last 5 Against Before",
+          "t": "When there are enough games, a second line compares {last}'s average over the last 5 games with the average before them."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "It tells you at a glance whether recent games or older ones are carrying the hit rate."
+        }
+      ]
+    },
+    {
+      "key": "hkShot",
+      "title": "Shot Chart",
+      "sections": [
+        {
+          "h": "Shot Chart",
+          "t": "Where {player}'s shot attempts come from in the attacking end, drawn as the shooter sees it: the net is at the top and left is his left. An attempt is any shot: on goal, blocked by a defender, or missed. Shootout attempts and shots from outside the attacking end are left out."
+        },
+        {
+          "h": "Player, Edge, Defense",
+          "t": "The first view is the share of his attempts from each of the nine zones. The Defense view is where {opp} ranks in attempts allowed from that zone per game: 1st allows the fewest, 32nd the most. Edge blends the two: 40% of how soft the defense is there plus 1.2 times his share from it, with the share part capped at .600.",
+          "l": [
+            {
+              "m": "up",
+              "c": "good",
+              "t": "Advantage player: Edge above .600, or a defense ranked 23rd to 32nd"
+            },
+            {
+              "m": "down",
+              "c": "bad",
+              "t": "Advantage defense: Edge under .400, or a defense ranked 1st to 10th"
+            }
+          ]
+        },
+        {
+          "h": "SZN, L5, L10, L20, H2H",
+          "t": "The games counted: the whole season, his last 5, 10 or 20, or his games against {opp} this season and last."
+        },
+        {
+          "h": "Scoring Chart",
+          "t": "Swipe the chart, or tap the dots under it, for the Scoring Chart: the same three views for goals instead of shot attempts. Goals into an empty net are left out."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A skater who shoots mostly from zones this defense gives up a lot in should find his looks more easily. High Edge numbers in his busiest zones point that way; low ones mean the defense takes his spots away."
+        }
+      ],
+      "foot": "From the NHL's play-by-play."
+    },
+    {
+      "key": "hkOutcomes",
+      "title": "Shot Outcomes",
+      "sections": [
+        {
+          "h": "Shot Outcomes",
+          "t": "What becomes of {player}'s shot attempts this season. On goal includes goals. Blocked means blocked by a defender; a shot that hits a teammate counts as missed.",
+          "l": [
+            {
+              "m": "dot",
+              "c": "green",
+              "t": "On goal"
+            },
+            {
+              "m": "dot",
+              "c": "orange",
+              "t": "Blocked"
+            },
+            {
+              "m": "dot",
+              "c": "blue",
+              "t": "Missed"
+            }
+          ]
+        },
+        {
+          "h": "Position Average",
+          "t": "POS AVG is the same split for all {group} in the league this season."
+        },
+        {
+          "h": "Diff",
+          "t": "His share minus the average. A green arrow is good for the shooter: more on goal, fewer blocked or fewer missed. A red arrow is the opposite."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A shots on goal prop only counts the green slice. A skater who gets more of his attempts through to the net turns the same number of attempts into more shots on goal."
+        }
+      ]
+    },
+    {
+      "key": "nbaShot",
+      "title": "Shot Chart",
+      "sections": [
+        {
+          "h": "Shot Chart",
+          "t": "Where {player}'s shots come from, in five zones of the half court: the rim, the paint, mid-range, the corners and above-the-break threes. Each zone shows the shooting percentage from there and the share of {last}'s shots that come from it."
+        },
+        {
+          "h": "Color = Opponent Defense",
+          "t": "Each zone is colored by how {opp} defends it, from its league rank in the shooting percentage it allows there.",
+          "l": [
+            {
+              "m": "dot",
+              "c": "good",
+              "t": "Weak defense: among the ten that allow the highest percentage"
+            },
+            {
+              "m": "dot",
+              "c": "mute",
+              "t": "Average"
+            },
+            {
+              "m": "dot",
+              "c": "bad",
+              "t": "Strong defense: among the ten that allow the lowest"
+            }
+          ]
+        },
+        {
+          "h": "NBA.com And ESPN",
+          "t": "Two sources for the same chart. A source with nothing for this player is dimmed."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A scorer whose busiest zones are green is shooting where this defense gives the most away. Red in those zones means the usual looks will be harder to come by."
+        }
+      ]
+    },
+    {
+      "key": "nbaInsights",
+      "title": "Matchup Insights",
+      "sections": [
+        {
+          "h": "Matchup Insights",
+          "t": "{last}'s two busiest shooting zones, set against how {opp} defends each: the percentage it allows there and where that ranks in the league."
+        },
+        {
+          "h": "Usage And Minutes",
+          "t": "The first line gives {last}'s usage rate and minutes per game. Usage is the share of the team's possessions a player finishes while on the floor."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "Scoring depends on where the shots come from. A weak defense in {last}'s main zone helps a scoring Over; a strong one works against it."
+        }
+      ]
+    },
+    {
+      "key": "books",
+      "title": "Books",
+      "sections": [
+        {
+          "h": "Books",
+          "t": "The price at each sportsbook for both sides of {line} {stat}, in the odds format chosen in Settings."
+        },
+        {
+          "h": "Best Price",
+          "t": "The note under the table names the book with the best price for the {side} and how far it is ahead of the middle of the pack, in points of implied probability."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "The same pick pays differently from book to book. Over a season, always taking the best price is worth more than most edges."
+        }
+      ]
+    },
+    {
+      "key": "matchup",
+      "title": "Matchup Overview",
+      "sections": [
+        {
+          "h": "Matchup Overview",
+          "t": "A letter grade for how {opp} defends {last}'s position in the stat behind this prop, from the defense-versus-position tables. It is graded for the side on screen: the better the grade, the more the matchup helps that side."
+        },
+        {
+          "h": "Overall Grade",
+          "t": "The line under it gives the grade across points, rebounds and assists together, for the same position group."
+        },
+        {
+          "h": "Past Games",
+          "t": "The opponent's last five results."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "Some defenses give up a lot to one position and little to another. The grade tells you which kind this one is for {last}'s spot."
+        }
+      ]
+    },
+    {
+      "key": "defense",
+      "title": "Key Defense",
+      "sections": [
+        {
+          "h": "Key Defense",
+          "t": "What {opp} allows per game, and where that ranks in the league, for the stats behind this prop first and then the other main stats."
+        },
+        {
+          "h": "Overall And By Position",
+          "t": "Overall is what it allows to all players. The other tabs are what each position group puts up against it; the card opens on {last}'s own group."
+        },
+        {
+          "h": "Rank And Color",
+          "t": "Rank 1 allows the fewest.",
+          "l": [
+            {
+              "m": "dot",
+              "c": "good",
+              "t": "Helps the {side}"
+            },
+            {
+              "m": "dot",
+              "c": "bad",
+              "t": "Works against the {side}"
+            }
+          ]
+        },
+        {
+          "h": "Why This Matters",
+          "t": "It shows whether the matchup is soft in the exact stat you are betting or only in general."
+        }
+      ]
+    },
+    {
+      "key": "oppStat",
+      "title": "How The Opponent Has Defended It",
+      "sections": [
+        {
+          "h": "The List",
+          "t": "What individual players actually put up in {stat} against {opp} this season, most recent first, with a mark for whether the number cleared {line} on the {side}."
+        },
+        {
+          "h": "The Totals",
+          "t": "The note counts every player-game against {opp} this season, not only the ones listed: how many there were, their average, and how many cleared {line}."
+        },
+        {
+          "h": "One Caveat",
+          "t": "Each result is measured against this prop's line, because past lines for other players are not stored."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A rank averages everything out. This list shows the real games behind it, so you can tell a few big nights from the same thing night after night."
+        }
+      ]
+    },
+    {
+      "key": "lineMove",
+      "title": "Line Movement",
+      "sections": [
+        {
+          "h": "Line Movement",
+          "t": "The consensus line across the books for this prop, recorded every few hours, from the first snapshot to the latest. The history only goes back to the first time it was recorded."
+        },
+        {
+          "h": "The List",
+          "t": "Under the chart, the recorded lines are listed: when each was recorded, the book, the line and the price."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A line that moves toward your side means the market agrees, and the number you can get is now worse. One that moves away means you can get a better number than earlier bettors did."
+        }
+      ]
+    },
+    {
+      "key": "trends",
+      "title": "Recent Trends",
+      "sections": [
+        {
+          "h": "Recent Trends",
+          "t": "{last}'s recent games in one stat at a time. The row of buttons picks the stat."
+        },
+        {
+          "h": "The Insight",
+          "t": "The sentence compares {last}'s average over the last 5 games with the average over the games before them. The line across the bars marks that earlier average."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "Props are priced mostly on season numbers. A real change in minutes or role shows up here first."
+        }
+      ]
+    },
+    {
+      "key": "played",
+      "title": "Games Played",
+      "sections": [
+        {
+          "h": "Games Played",
+          "t": "Every game {team} has played or still has to play this season, one square each.",
+          "l": [
+            {
+              "m": "dot",
+              "c": "good",
+              "t": "Played"
+            },
+            {
+              "m": "dot",
+              "c": "bad",
+              "t": "Missed: a team game with no stats for {last}"
+            },
+            {
+              "m": "dot",
+              "c": "mute",
+              "t": "Still to come"
+            }
+          ]
+        },
+        {
+          "h": "Why This Matters",
+          "t": "Hit rates only count the games {last} played. Red squares just before tonight mean a recent return, when minutes are often limited."
+        }
+      ]
+    },
+    {
+      "key": "teammates",
+      "title": "Teammates",
+      "sections": [
+        {
+          "h": "Teammates",
+          "t": "How each teammate does in the same stat in the games where {last} finished {side} {line}."
+        },
+        {
+          "h": "The Numbers",
+          "t": "For each teammate: the average in those games beside the overall average, and the share of those games at or above that teammate's own season average."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "It points to pairs that rise together and pairs that take from each other, which matters when two players from one team are on the same ticket."
+        }
+      ]
+    },
+    {
+      "key": "roster",
+      "title": "Roster Insights",
+      "sections": [
+        {
+          "h": "Roster Insights",
+          "t": "How {last}'s {stat} changes without a teammate who is out tonight: the average with that teammate, the average without, and how many games the second number comes from."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "An absence moves shots and minutes to someone else. A small number of games without is a hint, not proof."
+        }
+      ]
+    },
+    {
+      "key": "records",
+      "title": "Team Records",
+      "sections": [
+        {
+          "h": "Team Records",
+          "t": "Both teams side by side: overall, at home and away, against their own conference and division, and against each division."
+        },
+        {
+          "h": "Record By Period",
+          "t": "Wins, losses and ties counted quarter by quarter and half by half instead of game by game: who won each one."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A team that wins at home and loses on the road, or starts fast and fades, plays differently depending on where and when."
+        }
+      ]
+    },
+    {
+      "key": "lineup",
+      "title": "Projected Lineup",
+      "sections": [
+        {
+          "h": "Projected Lineup",
+          "t": "The players expected to start for each team. In hockey it is the lines from each team's last game, by ice time; in football, the first string at each spot on the depth chart; in basketball, the starters from each team's last game."
+        },
+        {
+          "h": "Not Confirmed",
+          "t": "It is worked out from the last game or the depth chart, not announced by the teams. The note says whether {player} is in it."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "Moving in or out of the starting group changes a player's minutes more than anything else."
+        }
+      ]
+    },
+    {
+      "key": "injuries",
+      "title": "Injury Report",
+      "sections": [
+        {
+          "h": "Injury Report",
+          "t": "Who is out or doubtful for each team, with the latest note on each player, from ESPN's public injury feed. The toggle switches between the two teams."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "Missing players change who shoots, who handles the puck or the ball, and who defends. Roster Insights on the player card shows what it has meant for {last} before."
+        }
+      ]
+    },
+    {
+      "key": "rankings",
+      "title": "Team Rankings",
+      "sections": [
+        {
+          "h": "Team Rankings",
+          "t": "Where each team ranks in the league in each stat this season. Either side can show its offense rank or its defense rank, and the button between them swaps the two."
+        },
+        {
+          "h": "How To Read It",
+          "t": "Put one team on offense and the other on defense to see strength against strength, one stat at a time."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A top offense against a bottom defense in the same stat is where the big nights come from."
+        }
+      ]
+    },
+    {
+      "key": "hkOverview",
+      "title": "Matchup Overview",
+      "sections": [
+        {
+          "h": "Matchup Overview",
+          "t": "How {player}'s production lines up with what {opp} allows. Every number is per game, from this regular season. The letter on the player card's Matchup button grades the same matchup for the side on screen, from where {opp} ranks in what it allows to {group} in the stat behind this prop. A dash means that stat has no ranking."
+        },
+        {
+          "h": "Player Vs. Defense",
+          "t": "On the left is what {last} averages per game in the stat behind this prop. On the right is what {opp} allows per game in it, to all opposing skaters together."
+        },
+        {
+          "h": "Rank Bars",
+          "t": "Each bar is where {opp} ranks among the 32 clubs in what it allows. 1st allows the fewest and fills the bar; 32nd allows the most and leaves it almost empty.",
+          "l": [
+            {
+              "m": "bar",
+              "c": "bad",
+              "w": 0.85,
+              "t": "1st to 10th: a tough matchup"
+            },
+            {
+              "m": "bar",
+              "c": "mid",
+              "w": 0.5,
+              "t": "11th to 22nd: in between"
+            },
+            {
+              "m": "bar",
+              "c": "good",
+              "w": 0.18,
+              "t": "23rd to 32nd: a soft matchup"
+            }
+          ]
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A short green bar in the stat you are betting means opponents regularly get more of it against this club, which helps an Over. A long red bar means the club holds it down, which helps an Under. Read it beside his recent form, not in place of it."
+        }
+      ]
+    },
+    {
+      "key": "hkRecent",
+      "title": "Team Defense",
+      "sections": [
+        {
+          "h": "Recent Games Vs",
+          "t": "What opposing skaters did against {opp} in its last three games, busiest players first. The two menus pick the position group and the stat."
+        },
+        {
+          "h": "Arrows",
+          "t": "When the stat is the one behind this prop, an arrow shows how that player finished against {line}.",
+          "l": [
+            {
+              "m": "up",
+              "c": "good",
+              "t": "Over {line}"
+            },
+            {
+              "m": "down",
+              "c": "bad",
+              "t": "Under {line}"
+            }
+          ]
+        },
+        {
+          "h": "Why This Matters",
+          "t": "It shows who has actually hurt this defense lately, and from which position."
+        }
+      ]
+    },
+    {
+      "key": "hkPower",
+      "title": "Power Play Insights",
+      "sections": [
+        {
+          "h": "Power Play Insights",
+          "t": "{team}'s power play against {opp}'s penalty kill: each unit's success rate, how many power plays {team} draws per game and how many {opp} gives up."
+        },
+        {
+          "h": "The Two Bars",
+          "t": "Each bar is split by league rank, so the larger part belongs to the stronger side. The first sets power play against penalty kill; the second sets power plays drawn against penalties taken."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "Power play time means more shots and points for the top unit. A strong power play against a weak, often-penalized kill is the best case."
+        }
+      ]
+    },
+    {
+      "key": "hkDef",
+      "title": "Defense Table",
+      "sections": [
+        {
+          "h": "Defense Table",
+          "t": "Where {opp} ranks in what it allows to opposing skaters per game in each stat: overall, at home and away.",
+          "l": [
+            {
+              "m": "up",
+              "c": "good",
+              "t": "23rd to 32nd: allows a lot"
+            },
+            {
+              "m": "dot",
+              "c": "mute",
+              "t": "11th to 22nd"
+            },
+            {
+              "m": "down",
+              "c": "bad",
+              "t": "1st to 10th: allows little"
+            }
+          ]
+        },
+        {
+          "h": "Why This Matters",
+          "t": "Some clubs defend far better at home. Read the row that matches where tonight's game is played."
+        }
+      ]
+    },
+    {
+      "key": "hkHealth",
+      "title": "Opponent Health",
+      "sections": [
+        {
+          "h": "Opponent Health",
+          "t": "How rested {opp} is: its days off before this game and how many games it has played over the last 8 days."
+        },
+        {
+          "h": "The Battery",
+          "t": "Four bars is fresh. It loses a bar for three games in 8 days, another for four, and another when the club also played yesterday."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "Tired teams give up more shots and chances late in games, and the second night of a back-to-back often means the backup goalie."
+        }
+      ]
+    },
+    {
+      "key": "hkOdds",
+      "title": "Odds",
+      "sections": [
+        {
+          "h": "Odds",
+          "t": "This prop's line and both prices at every book that offers it, in the odds format chosen in Settings."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "Prices differ from book to book. Taking the best one costs nothing and adds up."
+        }
+      ]
+    },
+    {
+      "key": "gamePage",
+      "title": "Game Page",
+      "sections": [
+        {
+          "h": "Game Chart",
+          "t": "The colored line is {player}'s running total in this game, minute by minute. The gray line is {last}'s season-average pace: the average running total at the same minute across this season's games. The dashed line marks the prop's line.",
+          "l": [
+            {
+              "m": "up",
+              "c": "good",
+              "t": "Finished above the line"
+            },
+            {
+              "m": "down",
+              "c": "bad",
+              "t": "Finished below the line"
+            }
+          ]
+        },
+        {
+          "h": "Lines",
+          "t": "Every line on this page is today's line from the board, not the line that was offered for that game. A tile shows a dash when the board has no line for that stat today."
+        },
+        {
+          "h": "Games Strip",
+          "t": "The row of games at the top lists {last}'s games, oldest first. Tap one to open its page."
+        },
+        {
+          "h": "Box Score",
+          "t": "Both teams' full stat lines for the game, away team first. A name in color is a player on today's board: tap it to open that player's card."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A game total hides how it was built. The chart shows whether the numbers came early, late or in one burst, and how that compares with a usual night for {last}."
+        }
+      ],
+      "foot": "From the leagues' play-by-play and box scores."
+    }
+  ]
+}

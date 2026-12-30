@@ -148,6 +148,12 @@ final class API {
 
     func props(_ query: [(String, String)]) async throws -> PropsResponse { try await get("api/props", query) }
 
+    /// Everyone who has props on the board in one sport, as name and team.
+    func players(sport: String) async throws -> [BoardPlayer] {
+        let r: PlayersResponse = try await get("api/players", [("sport", sport)])
+        return r.players
+    }
+
     func games(sport: String) async throws -> [GameEntry] {
         let r: GamesResponse = try await get("api/games", [("sport", sport)])
         return r.games
@@ -167,6 +173,18 @@ final class API {
     /// The same lookup under another spelling of the player's name (see DetailModel.fillHistory).
     func detail(player: String, sport: String, stat: String, game: String) async throws -> DetailData {
         try await get("api/detail", [("player", player), ("sport", sport), ("stat", stat), ("game", game)])
+    }
+
+    /// One game of a player's card: the game, and the player's own part of it. The bar that was tapped
+    /// says which game (its date, opponent and place; `newer` counts later bars with the same label).
+    func game(_ a: GamePageArgs) async throws -> GameResponse {
+        try await get("api/game", [("sport", a.sport), ("player", a.player), ("team", a.team), ("date", a.date),
+                                   ("opp", a.opp), ("ha", a.ha), ("w", a.window), ("n", String(a.newer))])
+    }
+
+    /// Another game from the strip: only the game comes back, the player part stays as loaded.
+    func game(sport: String, id: String) async throws -> GameResponse {
+        try await get("api/game", [("sport", sport), ("id", id)])
     }
 
     func lineHistory(_ p: Prop) async throws -> [LinePoint] {

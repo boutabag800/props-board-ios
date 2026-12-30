@@ -139,13 +139,20 @@ struct TagText: View {
 
 struct CardTitle: View {
     let text: String
+    /// the round "i" at the right end of the row, when the card has an information card
+    var info: InfoRef?
 
     var body: some View {
         Text(text.uppercased())
             .font(.system(size: 11, weight: .semibold))
             .tracking(0.6)
             .foregroundStyle(Theme.mute)
+            .padding(.trailing, info == nil ? 0 : 30)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // an overlay, so the button never makes the row taller
+            .overlay(alignment: .trailing) {
+                if let info { InfoButton(ref: info) }
+            }
     }
 }
 

@@ -196,6 +196,7 @@ struct TeamRecordsCard: View {
                     Spacer(minLength: 4)
                     Text(Teams.display(c.pick.b, sport: sport)).font(.system(size: 14, weight: .bold)).foregroundStyle(Theme.text)
                     LogoView(url: ref.logo(team: c.pick.b, sport: sport), size: 18)
+                    InfoButton(ref: m.info("records")).frame(height: 18)
                 }
                 .padding(.bottom, 8)
 
@@ -291,7 +292,7 @@ struct TeamRankingsCard: View {
             let shown = Self.rows.filter { row in table.teams.values.contains { ($0.offense[row.key] ?? 0) > 0 } }
 
             VStack(spacing: 10) {
-                CardTitle(text: "Team Rankings (\(Fmt.seasonLabel(sport)))")
+                CardTitle(text: "Team Rankings (\(Fmt.seasonLabel(sport)))", info: m.info("rankings"))
                 // the two teams: tap a name to compare a different one
                 HStack(alignment: .center, spacing: 8) {
                     teamMenu(c.pick.a, names: names, sport: sport, trailing: false) { name in update { $0.a = name } }

@@ -15,8 +15,8 @@ struct HockeyMatchupPage: View {
                 pastGames
                 HockeyOverviewCard(m: m, h: h)
                 HockeyRecentCard(m: m, h: h)
-                HockeyPowerPlayCard(h: h)
-                HockeyDefTable(h: h)
+                HockeyPowerPlayCard(h: h, m: m)
+                HockeyDefTable(h: h, m: m)
                 HockeyHealthCard(m: m, h: h)
                 HockeyOddsCard(m: m)
             }
@@ -37,6 +37,8 @@ struct HockeyMatchupPage: View {
             }
         }
         .accessibilityIdentifier("hockey.matchup.page")
+        // a pushed page does not take the environment of the page it was pushed from, so it has its own
+        .playerLinks()
     }
 
     private var banner: some View {
@@ -113,7 +115,6 @@ struct HockeyMatchupPage: View {
 struct HockeyOverviewCard: View {
     @ObservedObject var m: DetailModel
     let h: HockeyContext
-    @State private var showInfo = false
 
     /// The viewed prop's own stat first, then the rest, among the ones the club's table has.
     private var stats: [HockeyStat] {
@@ -165,10 +166,7 @@ struct HockeyOverviewCard: View {
                     Text("NHL\nRegular Season\n\(h.league.season.isEmpty ? h.skater.season : h.league.season)")
                         .font(.system(size: 11)).foregroundStyle(Theme.mute)
                     Spacer(minLength: 8)
-                    HockeyInfoButton(on: $showInfo, id: "hockey.overview.info")
-                }
-                if showInfo {
-                    HockeyInfoText(paragraphs: ["Rank 1 allows the fewest per game to opposing skaters; 32nd allows the most. A longer bar is a tougher matchup."])
+                    InfoButton(ref: h.info("hkOverview", m, name: m.displayName), size: 36)
                 }
             }
             .card()
@@ -225,6 +223,10 @@ struct HockeyRecentCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("\(h.opp) Team Defense").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.text)
                     .accessibilityAddTraits(.isHeader)
+                    .padding(.trailing, 30)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    // an overlay, so the "i" never makes the row taller
+                    .overlay(alignment: .trailing) { InfoButton(ref: h.info("hkRecent", m, name: m.displayName)) }
                 HStack(spacing: 8) {
                     Text("Recent Games vs").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
                     Menu {
@@ -293,7 +295,11 @@ struct HockeyRecentCard: View {
         var arrow = 0
         if s == ownStat, let line = m.row.line { arrow = v > line ? 1 : v < line ? -1 : 0 }
         return HStack {
-            Text(r.name).foregroundStyle(Theme.text).lineLimit(1).frame(maxWidth: .infinity, alignment: .leading)
+            PlayerLink(r.name, sport: "NHL", stat: m.row.stat, own: m.row.player) { _ in
+                Text(r.name).lineLimit(1)
+            }
+            .foregroundStyle(Theme.text)
+            .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 3) {
                 if arrow != 0 { HockeyTriangle(dir: arrow, size: 8) }
                 Text(Fmt.num(v)).foregroundStyle(Theme.text)
@@ -313,6 +319,7 @@ struct HockeyRecentCard: View {
 
 struct HockeyPowerPlayCard: View {
     let h: HockeyContext
+    @ObservedObject var m: DetailModel
 
     private var mine: HockeySpecial? { h.league.pp[h.own] }
     private var theirs: HockeySpecial? { h.club?.pk ?? h.league.pk[h.opp] }
@@ -320,7 +327,7 @@ struct HockeyPowerPlayCard: View {
     var body: some View {
         if let mine, let theirs, let mp = mine.pct, let mg = mine.perGame, let tp = theirs.pct, let tg = theirs.perGame {
             VStack(spacing: 12) {
-                HockeyCardTitle(text: "Power Play Insights")
+                HockeyCardTitle(text: "Power Play Insights", info: h.info("hkPower", m, name: m.displayName))
                 HStack(alignment: .top, spacing: 8) {
                     VStack(alignment: .leading, spacing: 4) {
                         HockeyLogoDisc(code: h.own, size: 52)
@@ -388,16 +395,23 @@ struct HockeyPowerPlayCard: View {
 
 struct HockeyDefTable: View {
     let h: HockeyContext
+    @ObservedObject var m: DetailModel
 
     private static let cols: [HockeyStat] = [.sog, .g, .p, .a, .blk, .hit]
 
     var body: some View {
         if let c = h.club, c.allowed.values.contains(where: { $0["ALL"] != nil }) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
+                // the table's name is its heading, with the "i" at the right end, as on the website
+                Text("\(h.opp) DEF").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.text)
+                    .accessibilityAddTraits(.isHeader)
+                    .padding(.trailing, 30)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .trailing) { InfoButton(ref: h.info("hkDef", m, name: m.displayName)) }
                 ScrollView(.horizontal, showsIndicators: false) {
                     VStack(spacing: 0) {
                         HStack(spacing: 0) {
-                            Text("\(h.opp) DEF").frame(width: 76, alignment: .leading)
+                            Color.clear.frame(width: 76, height: 1)
                             ForEach(Self.cols, id: \.rawValue) { s in Text(s.column).frame(width: 66, alignment: .leading) }
                         }
                         .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.mute)
@@ -467,7 +481,8 @@ struct HockeyHealthCard: View {
             .padding(16)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(Theme.accent.opacity(0.16), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .accessibilityElement(children: .combine)
+            .overlay(alignment: .topTrailing) { InfoButton(ref: h.info("hkHealth", m, name: m.displayName)).padding(12) }
+            .accessibilityElement(children: .contain)
             .accessibilityIdentifier("hockey.matchup.health")
         }
     }
@@ -487,6 +502,9 @@ struct HockeyOddsCard: View {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Odds").font(.system(size: 20, weight: .bold)).foregroundStyle(Theme.text)
                     .accessibilityAddTraits(.isHeader)
+                    .padding(.trailing, 30)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .overlay(alignment: .trailing) { InfoButton(ref: m.info("hkOdds")) }
                 VStack(spacing: 0) {
                     HStack {
                         Text("BOOKS").frame(maxWidth: .infinity, alignment: .leading)
@@ -531,5 +549,74 @@ struct HockeyOddsCard: View {
             }
             .card()
         }
+    }
+}
+
+// MARK: - The Matchup tile
+
+extension HockeyContext {
+    /// The opponent's league rank (1 = allows the fewest, 32 = the most) in what it allows per game
+    /// to skaters at this one's position, in the prop's stat. nil for a stat the table does not cover.
+    func matchupRank(stat propStat: String) -> Int? {
+        guard let stat = HockeyStat.of(prop: propStat), let all = club?.allowed["all"] else { return nil }
+        let groups = group == "D" ? ["D", "ALL"] : group == "F" ? ["F", "ALL"] : [group, "F", "ALL"]
+        for g in groups {
+            if let a = all[g]?[stat.rawValue] { return a.rank }
+        }
+        return nil
+    }
+}
+
+/// A small tile with a ring around the letter grade of the matchup, and "Matchup ›" under it.
+/// It opens the Matchup page.
+struct HockeyMatchupTile: View {
+    @ObservedObject var m: DetailModel
+    let h: HockeyContext
+    let action: () -> Void
+
+    private static let clubs = 32
+
+    private var rank: Int? { h.matchupRank(stat: m.row.stat) }
+    /// the rank as the side on screen sees it: a weak defense (high rank) is good for an Over, bad for an Under
+    private var helpful: Int? { rank.map { m.side == .under ? Self.clubs + 1 - $0 : $0 } }
+    private var grade: String { helpful.map { Grade.letter(rank: Double($0), of: Self.clubs) } ?? "–" }
+    private var fill: Double { helpful.map { Double($0) / Double(Self.clubs) } ?? 0 }
+    private var color: Color {
+        switch grade.first {
+        case "A", "B": return Theme.good
+        case "C": return Theme.mid
+        case "D", "F": return Theme.bad
+        default: return Theme.mute
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                ZStack {
+                    Circle().stroke(Theme.mute.opacity(0.25), lineWidth: 4)
+                    Circle().trim(from: 0, to: fill)
+                        .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text(grade).font(.system(size: 15, weight: .bold)).foregroundStyle(grade == "–" ? Theme.mute : Theme.text)
+                }
+                .frame(width: 38, height: 38)
+                HStack(spacing: 2) {
+                    Text("Matchup")
+                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                }
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.mute)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .background(Theme.chip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.line.opacity(0.5), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(grade == "–" ? "No matchup grade. Opens the matchup page." : "Matchup grade \(grade). Opens the matchup page.")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("hockey.matchup.tile")
     }
 }

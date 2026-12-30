@@ -160,7 +160,7 @@ struct ShotChartCard: View {
             let defense = zones.set(source).defense
             VStack(spacing: 10) {
                 sourceTabs(zones, current: source)
-                CardTitle(text: defense == nil ? "Shot Chart" : "Shot Chart · Color = Opponent Defense")
+                CardTitle(text: defense == nil ? "Shot Chart" : "Shot Chart · Color = Opponent Defense", info: m.info("nbaShot"))
                 ShotCourt(player: player, defense: defense)
                     .frame(maxWidth: 420)
                     .frame(maxWidth: .infinity)
@@ -235,7 +235,7 @@ struct MatchupInsightsCard: View {
 
             if defense != nil || usage != nil {
                 VStack(alignment: .leading, spacing: 8) {
-                    CardTitle(text: "Matchup Insights")
+                    CardTitle(text: "Matchup Insights", info: m.info("nbaInsights"))
                     if let defense {
                         ForEach(Array(top.enumerated()), id: \.offset) { order, i in
                             sentence(zone: i, busiest: order == 0, first: first, allowed: defense.zones[i][2], rank: Int(defense.zones[i][3]))

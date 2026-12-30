@@ -47,6 +47,11 @@ final class RefData: ObservableObject {
     /// The NHL league table, loaded once per session.
     @Published private(set) var nhlLeague: HockeyLeague?
 
+    /// Who is on the board, by sport. Loaded once per sport and kept for the session.
+    @Published private(set) var boardPlayers: [String: BoardPlayerIndex] = [:]
+    /// when the list for a sport last failed to load
+    private var playersFailed: [String: Date] = [:]
+
     private var positions: [String: [String: String]] = [:]
     /// sport key -> normalised name -> the name as the stats feed spells it ("Donte DiVincenzo")
     private var properNames: [String: [String: String]] = [:]
@@ -56,6 +61,22 @@ final class RefData: ObservableObject {
     func reset() {
         dvp = [:]; vs = [:]; teamTables = [:]; collegeLogos = [:]; injuries = [:]
         positions = [:]; properNames = [:]; rankCache = [:]; started = []; nhlLeague = nil
+        boardPlayers = [:]; playersFailed = [:]
+    }
+
+    func ensurePlayers(_ sport: String) async {
+        let tag = "players:" + sport
+        guard boardPlayers[sport] == nil, !started.contains(tag) else { return }
+        // a server without the list answers every name on the screen the same way: wait before asking again
+        if let failed = playersFailed[sport], Date().timeIntervalSince(failed) < 300 { return }
+        started.insert(tag)
+        if let list = try? await API.shared.players(sport: sport) {
+            boardPlayers[sport] = BoardPlayerIndex(list)
+            playersFailed[sport] = nil
+        } else {
+            playersFailed[sport] = Date()
+        }
+        started.remove(tag)
     }
 
     func ensureDvP(_ sport: String) async {

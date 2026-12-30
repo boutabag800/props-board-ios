@@ -14,6 +14,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 
+import { makeGameApi } from './game.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SEED = JSON.parse(fs.readFileSync(path.join(HERE, 'seed.json'), 'utf8'));
 const PORT = Number(process.env.PORT || 8787);
@@ -123,6 +124,9 @@ function buildTeam(sport, t, opp) {
       if (r() < (i === 1 ? 0.22 : 0.06)) continue;                       // missed game
       const vals = {};
       for (const [k, [m, cv]] of Object.entries(base)) vals[k] = Math.max(0, Math.round(normal(r, m, Math.max(0.7, m * cv))));
+      // keep one game's numbers possible together (the game page adds them up): assists within points, a goal is a shot, threes within points
+      if (sport === 'NHL' && vals.points != null) { vals.assists = Math.min(vals.assists, vals.points); vals.shots_onGoal = Math.max(vals.shots_onGoal, vals.points - vals.assists); }
+      if (vals.threePointersMade != null) vals.threePointersMade = Math.min(vals.threePointersMade, Math.floor(vals.points / 3));
       log.push({ meta: g.meta, opp: g.opp, vals: combos(sport, vals), min: Math.round(clamp(normal(r, 18 + 18 * w, 4), 6, 44)) });
     }
     PLAYERS.push({ name, sport, team: t.ab, key: t.key, pos, w, base, log });
@@ -326,6 +330,11 @@ function detail(q) {
   const r = rng('prev' + p.name + stat), [m, cv] = statBase(p, stat);
   // a player just back from a long absence has a season of one or two games: /__short makes everyone look like that
   const log = shortSeason > 0 ? p.log.slice(0, shortSeason) : p.log;
+  const real = realGames(p), keys = real && (REAL_STAT[p.sport] || {})[stat];   // development: this player's bars are a real player's games
+  if (real && keys && real.games.length) {
+    const st = x => x.gm.pl[real.gp.id].st;
+    return { vals: real.games.map(x => keys.reduce((a, k) => a + (st(x)[k] ?? 0), 0)), meta: real.games.map(real.tag), h2h: [], h2hMeta: [], prev: [], opp: opp ? opp.nick.toLowerCase() : null };
+  }
   return {
     vals: log.map(x => x.vals[stat] ?? 0), meta: log.map(x => x.meta),
     h2h: vsOpp.map(x => x.vals[stat] ?? 0).concat(old),
@@ -428,6 +437,37 @@ const metaDay = meta => {                                          // "12/27|vs|
   const y = m > now.getMonth() + 2 ? now.getFullYear() - 1 : now.getFullYear();
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 };
+const gameApi = makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNameOnce, norm });   // /api/game: see game.mjs
+
+// Development: real game tables for one mock player, to see a job's --dry output in the app and on the page.
+//   GAME_REAL_DIR=<folder of gm_*.json and gp_*.json>  GAME_REAL_AS="dane sterling=lane hutson;avery northcott=jalen duren"
+// The mock player's bars then come from the real player's games in that folder, and each bar opens its real game.
+const GAME_REAL_DIR = process.env.GAME_REAL_DIR || '';
+const GAME_REAL_AS = Object.fromEntries((process.env.GAME_REAL_AS || '').split(';').filter(x => x.includes('=')).map(x => x.split('=').map(norm)));
+const realFile = name => { try { return JSON.parse(fs.readFileSync(path.join(GAME_REAL_DIR, name + '.json'), 'utf8')); } catch { return null; } };
+const REAL_STAT = {
+  NHL: { shots_onGoal: ['sog'], points: ['p'], 'goals+assists': ['p'], assists: ['a'], goals: ['g'], goalie_saves: ['sv'] },
+  NBA: { points: ['pts'], rebounds: ['reb'], assists: ['ast'], threePointersMade: ['tpm'], steals: ['stl'], blocks: ['blk'], turnovers: ['to'], 'points+rebounds+assists': ['pts', 'reb', 'ast'],
+         'points+rebounds': ['pts', 'reb'], 'points+assists': ['pts', 'ast'], 'rebounds+assists': ['reb', 'ast'], 'blocks+steals': ['blk', 'stl'] },
+  NFL: { passing_yards: ['pass_yds'], passing_attempts: ['pass_att'], passing_completions: ['pass_cmp'], passing_touchdowns: ['pass_td'], passing_interceptions: ['pass_int'], rushing_yards: ['rush_yds'],
+         rushing_attempts: ['rush_att'], receiving_yards: ['rec_yds'], receiving_receptions: ['rec'], touchdowns: ['td'], 'passing+rushing_yards': ['pass_yds', 'rush_yds'], 'rushing+receiving_yards': ['rush_yds', 'rec_yds'] },
+};
+function realGames(p) {   // the real player's table and those of his games that are in the folder, newest first
+  const to = p && GAME_REAL_DIR && GAME_REAL_AS[norm(p.name)]; if (!to) return null;
+  const sp = p.sport.toLowerCase(), gp = realFile(`gp_${sp}${to}`); if (!gp) return null;
+  const games = gp.g.map(r => ({ r, gm: realFile(`gm_${sp}${String(r[0]).toLowerCase()}`) })).filter(x => x.gm && x.gm.pl[gp.id]).reverse();
+  return { gp, games, tag: x => `${x.r[2]}|${x.gm.pl[gp.id].side === 'h' ? 'vs' : '@'}|${x.gm.pl[gp.id].side === 'h' ? x.r[3] : x.r[4]}` };
+}
+function realGameAnswer(q) {
+  if (!GAME_REAL_DIR) return null;
+  const sp = String(q.get('sport') || '').toLowerCase();
+  if (q.get('id')) { const gm = realFile(`gm_${sp}${String(q.get('id')).toLowerCase().replace(/[^a-z0-9]/g, '')}`); return gm ? { game: gm } : null; }
+  const real = realGames(findPlayer(q.get('player'), q.get('sport'))); if (!real) return null;
+  const hit = real.games.filter(x => x.r[2] === q.get('date'))[Number(q.get('n')) || 0];
+  return { player: real.gp, gid: hit ? String(hit.r[0]) : null, game: hit ? hit.gm : null };
+}
+
+const GOAL_SHAPE = [0.03, 0.24, 0.03, 0.06, 0.48, 0.06, 0.04, 0.03, 0.03];   // goals come mostly from in close
 function spread9(r, n, shape) {                                    // n attempts dropped into the nine zones
   const z = Array(9).fill(0);
   for (let i = 0; i < n; i++) { let u = r(), k = 0; while (k < 8 && (u -= shape[k]) > 0) k++; z[k]++; }
@@ -440,13 +480,13 @@ function nhlSkater(p) {
     const on = x.vals.shots_onGoal ?? 0, bl = Math.round(on * (isD ? 0.85 : 0.4) + r() * 1.5), mi = Math.round(on * 0.5 + r() * 1.4);
     const a = Math.min(x.vals.assists ?? 0, x.vals.points ?? 0), goals = Math.min(on, Math.max(0, (x.vals.points ?? 0) - a));
     return [metaDay(x.meta), x.opp, x.meta.includes('|vs|') ? 1 : 0, Math.round(60 * (isD ? 19 + 6 * p.w : 14 + 6 * p.w) + (r() - 0.5) * 200),
-      goals, a, on, Math.round((isD ? 1.6 : 0.6) * 2 * r()), Math.round(2.4 * r()), spread9(r, on + bl + mi, shape), on, bl, mi];
+      goals, a, on, Math.round((isD ? 1.6 : 0.6) * 2 * r()), Math.round(2.4 * r()), spread9(r, on + bl + mi, shape), on, bl, mi, spread9(r, goals, GOAL_SHAPE)];
   });
   const opp = (SCHEDULE.find(s => s.sport === 'NHL' && (s.away === p.team || s.home === p.team)) || {});
   const foe = opp.away === p.team ? opp.home : opp.away;
   const old = Array.from({ length: 8 }, (_, i) => {
     const on = Math.round(1 + 3 * r()), bl = Math.round(on * (isD ? 0.8 : 0.4)), mi = Math.round(on * 0.5);
-    return [isoDay(250 + i * 9), i % 3 === 0 && foe ? foe : NHL[Math.floor(r() * NHL.length)].ab, spread9(r, on + bl + mi, shape), on, bl, mi];
+    return [isoDay(250 + i * 9), i % 3 === 0 && foe ? foe : NHL[Math.floor(r() * NHL.length)].ab, spread9(r, on + bl + mi, shape), on, bl, mi, spread9(r, r() < 0.3 ? 1 : 0, GOAL_SHAPE)];
   }).filter(x => x[1] !== p.team);
   return { sp: 'NHL', id: 8470000 + hash(p.name) % 9000, n: p.name, t: p.team, pos: code, hs: '', u: isoDay(1), season: '26/27', g, p: old };
 }
@@ -470,7 +510,8 @@ function nhlClub(t) {
     rec: `${14 + Math.floor(r() * 9)}-${9 + Math.floor(r() * 8)}-${Math.floor(r() * 6)}`, past, dates: past.map(x => x[0]).concat([isoDay(15), isoDay(17), isoDay(19)]),
     up: game ? [[game.t.slice(0, 10), game.away === t.ab ? game.home : game.away, game.home === t.ab ? 1 : 0]] : [],
     pp: { g: 18, o: 98, pct, pg: round1(2.4 + r()), rk: rk() }, pk: { ga: 22, o: 95, pct: kill, pg: round1(2.3 + r()), rk: rk() },
-    z: { szn: zt(1), l5: zt(1.02), l10: zt(0.99), l20: zt(1), two: zt(1.01) }, alw: { all: venue(), home: venue(), away: venue() }, rec3 };
+    z: { szn: zt(1), l5: zt(1.02), l10: zt(0.99), l20: zt(1), two: zt(1.01) },
+    zg: { szn: zt(0.06), l5: zt(0.065), l10: zt(0.058), l20: zt(0.06), two: zt(0.061) }, alw: { all: venue(), home: venue(), away: venue() }, rec3 };
 }
 const NHL_LEAGUE = (() => {
   const clubs = Object.fromEntries(NHL.map(t => [t.ab, nhlClub(t)]));
@@ -612,8 +653,14 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { sports, books: [...BOOKS].sort(), stats: [...new Set(ROWS.map(r => r.stat))].sort(), teams: [...new Set(ROWS.map(r => r.team))].sort(), stats_by_sport: by, game_times: [...new Set(SCHEDULE.map(g => g.t))].sort(), last_updated: UPDATED });
     }
     case '/api/props': return send(res, 200, emptyBoard ? { rows: [], total: 0 } : propsQuery(q));
+    case '/api/players': {   // who is on the board in one sport, as [name, team] pairs, like the site
+      const seen = new Map();
+      if (!emptyBoard) for (const r of ROWS) if (r.sport === q.get('sport') && !seen.has(r.player)) seen.set(r.player, r.team);
+      return send(res, 200, { players: [...seen.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1) });
+    }
     case '/api/games': return send(res, 200, { games: SCHEDULE.filter(g => g.sport === q.get('sport')).flatMap(g => [g.away, g.home].map(t => ({ game: g.game, game_time: g.t, team: t }))) });
     case '/api/detail': return send(res, 200, detail(q));
+    case '/api/game': return send(res, 200, realGameAnswer(q) ?? gameApi(q));
     case '/api/linehistory': return send(res, 200, lineHistory(q));
     case '/api/oppstat': return send(res, 200, oppStat(q));
     case '/api/nbacard': return send(res, 200, nbaCard(q));

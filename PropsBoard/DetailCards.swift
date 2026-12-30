@@ -44,7 +44,7 @@ struct MatchupCard: View {
             let oppName = Teams.display(opp, sport: m.row.sport)
 
             VStack(alignment: .leading, spacing: 12) {
-                CardTitle(text: "Matchup Overview")
+                CardTitle(text: "Matchup Overview", info: m.info("matchup"))
                 HStack(alignment: .center) {
                     VStack(spacing: 4) {
                         PlayerBadge(name: m.row.player, size: 36)
@@ -168,7 +168,7 @@ struct DefenseToolCard: View {
             let oppName = Teams.display(opp, sport: m.row.sport)
 
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "Key \(oppName) \(Fmt.prettyStat(m.row.stat)) Defense")
+                CardTitle(text: "Key \(oppName) \(Fmt.prettyStat(m.row.stat)) Defense", info: m.info("defense"))
                 UnderlineTabs(tabs: tabs.map { tab in
                                   TextTab(id: tab, title: tab == Self.overallTab ? tab : "vs \(tab)",
                                           spoken: tab == Self.overallTab ? "Overall" : "Versus \(Self.groupNames[tab] ?? tab)")
@@ -221,6 +221,13 @@ struct DefenseToolCard: View {
 struct OppStatCard: View {
     @ObservedObject var m: DetailModel
 
+    /// the card names the opponent its own way
+    private func oppInfo(_ name: String) -> InfoRef {
+        var ref = m.info("oppStat")
+        ref.ctx.opp = name
+        return ref
+    }
+
     var body: some View {
         let others = m.opp.rows.filter { $0.player != m.row.player }
         if !others.isEmpty, m.row.line != nil {
@@ -235,10 +242,13 @@ struct OppStatCard: View {
             let stat = Fmt.prettyStat(m.row.stat)
 
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "How \(oppName) has defended \(stat)")
+                CardTitle(text: "How \(oppName) has defended \(stat)", info: oppInfo(oppName))
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
                     HStack {
-                        Text(Fmt.playerName(r.player)).font(.system(size: 14)).foregroundStyle(Theme.text).lineLimit(1)
+                        PlayerLink(r.player, sport: sport, stat: m.row.stat, own: m.row.player) { _ in
+                            Text(Fmt.playerName(r.player)).font(.system(size: 14)).lineLimit(1)
+                        }
+                        .foregroundStyle(Theme.text)
                         Spacer()
                         Text(r.mt.split(separator: "|").first.map(String.init) ?? "")
                             .font(.system(size: 12))
@@ -272,7 +282,7 @@ struct LineMoveCard: View {
         if !m.history.isEmpty {
             let snaps = m.lineSnapshots
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "Line Movement")
+                CardTitle(text: "Line Movement", info: m.info("lineMove"))
                 if snaps.count < 2 {
                     note("Only one snapshot so far. The line is recorded every few hours, so movement appears once there are at least two.")
                 } else {
@@ -371,7 +381,7 @@ struct TrendsCard: View {
             let unit = TrendsCard.labels.first { $0.0 == m.trend }?.2 ?? m.trend
 
             VStack(alignment: .leading, spacing: 10) {
-                CardTitle(text: "Recent Trends")
+                CardTitle(text: "Recent Trends", info: m.info("trends"))
                 Picker("Trend", selection: $m.trend) {
                     ForEach(TrendsCard.labels.filter { card.extra[$0.0] != nil }, id: \.0) { l in Text(l.1).tag(l.0) }
                 }
@@ -418,7 +428,7 @@ struct PlayedCard: View {
             let played = team.filter { $0.played }.count
             let left = max((PlayedCard.seasonGames[m.row.sport] ?? team.count) - team.count, 0)
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "Games Played")
+                CardTitle(text: "Games Played", info: m.info("played"))
                 Text("**\(m.displayName)** · \(played)/\(team.count) team games played")
                     .font(.system(size: 13))
                     .foregroundStyle(Theme.text)
@@ -447,12 +457,15 @@ struct TeammatesCard: View {
         if !rows.isEmpty {
             let stat = Fmt.prettyStat(m.row.stat)
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "Teammates when \(m.displayName) \(m.side == .over ? "goes over" : "stays under") \(m.row.lineText) \(stat)")
+                CardTitle(text: "Teammates when \(m.displayName) \(m.side == .over ? "goes over" : "stays under") \(m.row.lineText) \(stat)", info: m.info("teammates"))
                 ForEach(rows) { r in
                     HStack(spacing: 10) {
                         PlayerBadge(name: r.player, size: 30)
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(Fmt.playerName(r.player)).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
+                            PlayerLink(r.player, team: m.row.team, sport: m.row.sport, stat: m.row.stat, own: m.row.player) { _ in
+                                Text(Fmt.playerName(r.player)).font(.system(size: 14, weight: .semibold)).lineLimit(1)
+                            }
+                            .foregroundStyle(Theme.text)
                             Text("\(Fmt.f1(r.averageIn)) in these games vs \(Fmt.f1(r.averageAll)) overall")
                                 .font(.system(size: 12))
                                 .foregroundStyle(Theme.mute)
@@ -487,13 +500,16 @@ struct RosterInsightsCard: View {
         let rows = m.outSplits
         if !rows.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "\(m.row.team) Roster Insights")
+                CardTitle(text: "\(m.row.team) Roster Insights", info: m.info("roster"))
                 ForEach(rows) { r in
                     HStack(spacing: 10) {
                         PlayerBadge(name: r.player, size: 30)
                         VStack(alignment: .leading, spacing: 1) {
                             HStack(spacing: 6) {
-                                Text(r.player).font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text)
+                                PlayerLink(r.player, team: m.row.team, sport: m.row.sport, stat: m.row.stat, own: m.row.player) { _ in
+                                    Text(r.player).font(.system(size: 14, weight: .semibold))
+                                }
+                                .foregroundStyle(Theme.text)
                                 TagText(text: "OUT", color: Theme.bad)
                             }
                             Text("\(Fmt.lastName(m.displayName)) \(Fmt.f1(r.with)) to \(Fmt.f1(r.without)) \(Fmt.prettyStat(m.row.stat)), \(r.gamesWithout) games without")
@@ -545,7 +561,7 @@ struct InjuryCard: View {
             }
             let current = teams.first { $0.name == picked } ?? teams.first { $0.name.lowercased() == mine } ?? teams[0]
             VStack(alignment: .leading, spacing: 10) {
-                CardTitle(text: "Injury Report")
+                CardTitle(text: "Injury Report", info: m.info("injuries"))
                 // one team at a time, switched with the toggle
                 if teams.count > 1 {
                     PillSegmented(options: teams.map { PillOption(value: $0.name, title: short($0.name), logo: logo($0.name), spoken: $0.name) },
@@ -567,9 +583,10 @@ struct InjuryCard: View {
                             .foregroundStyle(out ? Theme.bad : Theme.mid)
                             .background(out ? Theme.loBg : Theme.mdBg, in: RoundedRectangle(cornerRadius: 5))
                         VStack(alignment: .leading, spacing: 1) {
-                            Text(inj.name)
-                                .font(.system(size: 14, weight: .semibold))
-                                .foregroundStyle(Fmt.norm(inj.name) == me ? Theme.gold : Theme.text)
+                            PlayerLink(inj.name, sport: m.row.sport, stat: m.row.stat, own: m.row.player) { _ in
+                                Text(inj.name).font(.system(size: 14, weight: .semibold))
+                            }
+                            .foregroundStyle(Fmt.norm(inj.name) == me ? Theme.gold : Theme.text)
                             // ESPN sometimes sends the status again as the note ("questionable"): that adds nothing
                             if !inj.comment.isEmpty, inj.comment.lowercased() != inj.status.lowercased() {
                                 Text(Fmt.clipped(inj.comment, to: 130)).font(.system(size: 12)).foregroundStyle(Theme.mute)
@@ -609,7 +626,7 @@ struct LineupCard: View {
                 : "Starters from each team's last game (as of \(when))"
 
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "Projected Lineup")
+                CardTitle(text: "Projected Lineup", info: m.info("lineup"))
                 HStack(alignment: .top, spacing: 10) {
                     ForEach(0..<2, id: \.self) { i in
                         column(i < teams.count ? teams[i] : nil, fallback: i < names.count ? names[i] : "")
@@ -629,10 +646,10 @@ struct LineupCard: View {
                 .lineLimit(1)
             if let team {
                 if !team.defense.isEmpty { Text("OFFENSE").font(.system(size: 10)).foregroundStyle(Theme.mute) }
-                ForEach(Array(team.offense.enumerated()), id: \.offset) { _, p in player(p) }
+                ForEach(Array(team.offense.enumerated()), id: \.offset) { _, p in player(p, team: team.team) }
                 if !team.defense.isEmpty {
                     Text("DEFENSE").font(.system(size: 10)).foregroundStyle(Theme.mute).padding(.top, 4)
-                    ForEach(Array(team.defense.enumerated()), id: \.offset) { _, p in player(p) }
+                    ForEach(Array(team.defense.enumerated()), id: \.offset) { _, p in player(p, team: team.team) }
                 }
             } else {
                 Text("No lineup yet").font(.system(size: 12)).foregroundStyle(Theme.mute)
@@ -641,7 +658,7 @@ struct LineupCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private func player(_ p: LineupPlayer) -> some View {
+    private func player(_ p: LineupPlayer, team: String?) -> some View {
         HStack(spacing: 6) {
             Text(p.pos)
                 .font(.system(size: 10, weight: .bold))
@@ -649,11 +666,13 @@ struct LineupCard: View {
                 .frame(minWidth: 24)
                 .padding(.vertical, 2)
                 .background(Theme.mdBg, in: RoundedRectangle(cornerRadius: 5))
-            Text(p.name)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(isMe(p) ? Theme.gold : Theme.text)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
+            PlayerLink(p.name, aliases: p.aliases, team: team, sport: m.row.sport, stat: m.row.stat, own: m.row.player) { _ in
+                Text(p.name)
+                    .font(.system(size: 13, weight: .semibold))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            .foregroundStyle(isMe(p) ? Theme.gold : Theme.text)
         }
     }
 }

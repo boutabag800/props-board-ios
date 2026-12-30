@@ -15,6 +15,10 @@ struct DetailView: View {
     @State private var showTeamInfo = false
     @State private var showFilters = false
     @State private var showMatchup = false
+    @State private var gamePage: GameRoute?
+    /// bars already asked about that turned out to have no game page: they keep the small bubble
+    @State private var noGamePage: Set<String> = []
+    @State private var gameTask: Task<Void, Never>?
 
     init(row: Prop, side: Side, siblings: [Prop]) {
         _m = StateObject(wrappedValue: DetailModel(row: row, side: side))
@@ -38,14 +42,34 @@ struct DetailView: View {
         }
     }
 
+    /// A tap on a bar: the small bubble shows at once, the way it always has, and the game's page follows when the
+    /// server has one. A bar with no page behind it (an old meeting, a game not loaded yet) just keeps the bubble.
+    private func openGame(_ args: GamePageArgs, bar: Int) -> Bool {
+        let key = [args.sport, args.player, args.date, args.opp, args.window, String(args.newer)].joined(separator: "|")
+        if noGamePage.contains(key) { return false }
+        m.selected = bar
+        gameTask?.cancel()
+        gameTask = Task {
+            let page = GamePageModel(args: args)
+            await page.load()
+            if Task.isCancelled { return }
+            if page.game != nil {
+                gamePage = GameRoute(model: page)
+            } else if page.phase == .ready {
+                noGamePage.insert(key)   // answered, and there is none; a request that failed is asked again on the next tap
+            }
+        }
+        return true
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
-                StatisticsCard(m: m, siblings: siblings)
+                StatisticsCard(m: m, siblings: siblings, onMatchup: { showMatchup = true }, onGame: { openGame($0, bar: $1) })
                 FormCard(m: m)
                 if m.row.sport == "NHL", let h = m.hockey {
-                    HockeyShotChartCard(h: h, name: m.displayName)
-                    HockeyOutcomesCard(h: h, name: m.displayName, row: m.row) { showMatchup = true }
+                    HockeyShotChartCard(h: h, m: m, name: m.displayName)
+                    HockeyOutcomesCard(h: h, name: m.displayName, m: m) { showMatchup = true }
                 }
                 ShotChartCard(m: m)
                 MatchupInsightsCard(m: m)
@@ -86,8 +110,10 @@ struct DetailView: View {
         .navigationDestination(isPresented: $showMatchup) {
             if let h = m.hockey { HockeyMatchupPage(m: m, h: h) }
         }
+        .navigationDestination(item: $gamePage) { GamePage(model: $0.model) }
         .sheet(isPresented: $showTeamInfo) { TeamInfoSheet(m: m) }
         .sheet(isPresented: $showFilters) { GameFiltersSheet(m: m) }
+        .playerLinks(closing: $showTeamInfo)
     }
 
     // MARK: The part that stays put
@@ -239,6 +265,10 @@ struct WindowBar: View {
 struct StatisticsCard: View {
     @ObservedObject var m: DetailModel
     let siblings: [Prop]
+    /// opens the NHL Matchup page, from the tile beside the hit rate
+    var onMatchup: () -> Void = {}
+    /// asks for the page of the game behind a bar (NHL, NBA and NFL); false when that bar is known to have none
+    var onGame: (GamePageArgs, Int) -> Bool = { _, _ in false }
     @EnvironmentObject private var ref: RefData
 
     /// Every line the board has for this stat and player, lowest first: the regular line and its alternates.
@@ -287,7 +317,10 @@ struct StatisticsCard: View {
                     .foregroundStyle(Theme.mute)
                     .frame(maxWidth: .infinity, minHeight: 80)
             } else {
-                BarChart(bars: m.bars, line: m.line, side: m.side, sport: m.row.sport, selected: $m.selected)
+                BarChart(bars: m.bars, line: m.line, side: m.side, sport: m.row.sport, selected: $m.selected) { i in
+                    guard let args = m.gameArgs(bar: i, siblings: m.props(orElse: siblings), info: m.info("gamePage")) else { return false }
+                    return onGame(args, i)
+                }
                 if let i = m.selected, i < m.bars.count { tip(m.bars[i]) }
             }
         }
@@ -305,6 +338,9 @@ struct StatisticsCard: View {
             if !m.row.isMain { TagText(text: "ALT LINE") }
             Spacer(minLength: 0)
         }
+        // an overlay, so the "i" never makes the row taller
+        .padding(.trailing, 30)
+        .overlay(alignment: .trailing) { InfoButton(ref: m.info("stats")) }
     }
 
     /// The line switcher: the regular line and every alternate the board has for this stat. The
@@ -342,9 +378,11 @@ struct StatisticsCard: View {
     private func lineName(_ p: Prop) -> String { p.isMain ? "\(p.lineText) Main" : p.lineText }
     private func lineSpoken(_ p: Prop) -> String { p.isMain ? "\(p.lineText), the main line" : "\(p.lineText), an alternate line" }
 
-    /// The window that is selected: its hit rate on the left, the average and median on the right.
+    /// The window that is selected: its hit rate on the left, the average and median on the right,
+    /// and for an NHL skater the Matchup tile at the far right.
     private var headline: some View {
-        HStack(alignment: .lastTextBaseline, spacing: 8) {
+        let tile = m.row.sport == "NHL" ? m.hockey.map { HockeyMatchupTile(m: m, h: $0, action: onMatchup) } : nil
+        return HStack(alignment: tile == nil ? .lastTextBaseline : .center, spacing: 8) {
             VStack(alignment: .leading, spacing: 0) {
                 Text("\(m.shortLabel(m.window)) Hit Rate")
                     .font(.system(size: 12, weight: .medium))
@@ -357,17 +395,44 @@ struct StatisticsCard: View {
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 8)
-            HStack(spacing: 5) {
-                Text(m.average.map { Fmt.f1($0) } ?? "–").fontWeight(.bold).foregroundStyle(Theme.text)
-                Text("Avg").foregroundStyle(Theme.mute)
-                Text("·").foregroundStyle(Theme.mute)
-                Text(m.median.map { Fmt.num($0) } ?? "–").fontWeight(.bold).foregroundStyle(Theme.text)
-                Text("Med").foregroundStyle(Theme.mute)
+            if tile != nil {
+                // on a narrow phone the two numbers stack, so the tile never crowds them
+                ViewThatFits(in: .horizontal) {
+                    averageAndMedian(stacked: false)
+                    averageAndMedian(stacked: true)
+                }
+            } else {
+                averageAndMedian(stacked: false)
             }
-            .font(.system(size: 14))
-            .monospacedDigit()
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel("Average \(m.average.map { Fmt.f1($0) } ?? "none"), median \(m.median.map { Fmt.num($0) } ?? "none")")
+            if let tile { tile }
+        }
+    }
+
+    private func averageAndMedian(stacked: Bool) -> some View {
+        let layout = stacked ? AnyLayout(VStackLayout(alignment: .trailing, spacing: 2)) : AnyLayout(HStackLayout(spacing: 5))
+        return layout {
+            avgMed
+            if !stacked { Text("·").foregroundStyle(Theme.mute) }
+            med
+        }
+        .font(.system(size: 14))
+        .monospacedDigit()
+        .fixedSize()
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Average \(m.average.map { Fmt.f1($0) } ?? "none"), median \(m.median.map { Fmt.num($0) } ?? "none")")
+    }
+
+    private var avgMed: some View {
+        HStack(spacing: 5) {
+            Text(m.average.map { Fmt.f1($0) } ?? "–").fontWeight(.bold).foregroundStyle(Theme.text)
+            Text("Avg").foregroundStyle(Theme.mute)
+        }
+    }
+
+    private var med: some View {
+        HStack(spacing: 5) {
+            Text(m.median.map { Fmt.num($0) } ?? "–").fontWeight(.bold).foregroundStyle(Theme.text)
+            Text("Med").foregroundStyle(Theme.mute)
         }
     }
 
@@ -494,6 +559,8 @@ struct BarChart: View {
     /// for showing opponents with the abbreviations used everywhere else ("GSW", not "GS")
     let sport: String
     @Binding var selected: Int?
+    /// Called first when a bar is tapped; true when it opened something (the game page), so the bar is not selected.
+    var open: (Int) -> Bool = { _ in false }
 
     /// zero up to the top guide line
     private let plot: CGFloat = 168
@@ -625,7 +692,7 @@ struct BarChart: View {
         .frame(maxWidth: barWidth, maxHeight: .infinity, alignment: .bottom)
         .opacity(selected == nil || selected == i ? 1 : 0.35)
         .contentShape(Rectangle())
-        .onTapGesture { selected = selected == i ? nil : i }
+        .onTapGesture { if !open(i) { selected = selected == i ? nil : i } }
         .accessibilityElement()
         .accessibilityLabel("\(g.date) \(g.isAway ? "at" : "versus") \(Teams.display(g.opp, sport: sport)): \(Fmt.num(g.value)), \(win ? "hit" : "missed")")
     }
@@ -729,7 +796,7 @@ struct BooksCard: View {
         if !m.row.prices.isEmpty {
             let best = m.row.priceInfo(m.side)
             VStack(spacing: 0) {
-                CardTitle(text: "Books")
+                CardTitle(text: "Books", info: m.info("books"))
                 HStack {
                     Spacer()
                     Text("OVER").frame(width: 64, alignment: .trailing)
@@ -790,7 +857,7 @@ struct FormCard: View {
             let rest = Array(recent.dropFirst(5))
             let before = Fmt.mean(rest)
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "Form")
+                CardTitle(text: "Form", info: m.info("form"))
                 Text("\(Fmt.lastName(m.displayName)) has gone **\(m.side.label.lowercased()) \(m.row.lineText)** in **\(hits) of \(count(sample.count))**\(basis).")
                 if recent.count >= 6, abs(a5 - before) / (before == 0 ? 1 : abs(before)) >= 0.12 {
                     Text("Averaging **\(Fmt.f1(a5))** over the last 5, \(a5 > before ? "up" : "down") from **\(Fmt.f1(before))** before that.")

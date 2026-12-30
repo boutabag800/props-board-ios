@@ -181,6 +181,8 @@ struct HockeyGame {
     let onGoal: Double
     let blocked: Double
     let missed: Double
+    /// goals by zone, nine numbers in the usual zone order; empty when the row has none
+    let goalZones: [Double]
 }
 
 struct HockeyPriorGame {
@@ -190,6 +192,7 @@ struct HockeyPriorGame {
     let onGoal: Double
     let blocked: Double
     let missed: Double
+    let goalZones: [Double]
 }
 
 struct HockeySkater: Decodable {
@@ -218,13 +221,15 @@ struct HockeySkater: Decodable {
             let z = r.l(9)
             guard !r.s(0).isEmpty, z.count == 9 else { return nil }
             return HockeyGame(date: r.s(0), opp: r.s(1), home: r.n(2) != 0, toi: r.n(3), goals: r.n(4), assists: r.n(5),
-                              sog: r.n(6), blocks: r.n(7), hits: r.n(8), zones: z, onGoal: r.n(10), blocked: r.n(11), missed: r.n(12))
+                              sog: r.n(6), blocks: r.n(7), hits: r.n(8), zones: z, onGoal: r.n(10), blocked: r.n(11), missed: r.n(12),
+                              goalZones: r.l(13).count == 9 ? r.l(13) : [])
         }
         let p: [HRow] = c.arr("p")
         prior = p.compactMap { r in
             let z = r.l(2)
             guard !r.s(0).isEmpty, z.count == 9 else { return nil }
-            return HockeyPriorGame(date: r.s(0), opp: r.s(1), zones: z, onGoal: r.n(3), blocked: r.n(4), missed: r.n(5))
+            return HockeyPriorGame(date: r.s(0), opp: r.s(1), zones: z, onGoal: r.n(3), blocked: r.n(4), missed: r.n(5),
+                                   goalZones: r.l(6).count == 9 ? r.l(6) : [])
         }
     }
 }
@@ -285,6 +290,8 @@ struct HockeyClub: Decodable {
     let pp: HockeySpecial?
     let pk: HockeySpecial?
     let zones: [String: HockeyZoneWindow]
+    /// the goals it allows per game by zone, shaped like `zones`; empty when the table has none
+    let goalZones: [String: HockeyZoneWindow]
     /// venue (all, home, away) -> group (ALL, D, F, C, W) -> stat -> value and rank
     let allowed: [String: [String: [String: HockeyAllowed]]]
     let recent: [HockeyRecentSkater]
@@ -307,6 +314,8 @@ struct HockeyClub: Decodable {
         pk = c.obj("pk")
         let zoneBoxes: [String: HockeyZoneBox] = c.obj("z") ?? [:]
         zones = zoneBoxes.compactMapValues { $0.win }
+        let goalBoxes: [String: HockeyZoneBox] = c.obj("zg") ?? [:]
+        goalZones = goalBoxes.compactMapValues { $0.win }
         var alw: [String: [String: [String: HockeyAllowed]]] = [:]
         if let box = try? c.nestedContainer(keyedBy: AnyKey.self, forKey: AnyKey("alw")) {
             for venue in box.allKeys {
@@ -444,43 +453,61 @@ struct HockeyContext {
     var oppName: String { club?.name.isEmpty == false ? club!.name : (league.teams[opp]?.name ?? opp) }
     var ownName: String { league.teams[own]?.name ?? own }
 
-    // shot chart
+    // shot chart and scoring chart
 
-    /// the zone totals of the games in a window, or nil when there are none
-    private func shotGames(_ w: HockeyWindow) -> [[Double]] {
+    /// the zone rows of the games in a window: shot attempts, or goals
+    private func zoneRows(_ w: HockeyWindow, goals: Bool) -> [[Double]] {
         let g = skater.games
+        func pick(_ x: HockeyGame) -> [Double] { goals ? x.goalZones : x.zones }
+        func pickPrior(_ x: HockeyPriorGame) -> [Double] { goals ? x.goalZones : x.zones }
+        let rows: [[Double]]
         switch w {
-        case .szn: return g.map(\.zones)
-        case .l5: return g.prefix(5).map(\.zones)
-        case .l10: return g.prefix(10).map(\.zones)
-        case .l20: return g.prefix(20).map(\.zones)
+        case .szn: rows = g.map(pick)
+        case .l5: rows = g.prefix(5).map(pick)
+        case .l10: rows = g.prefix(10).map(pick)
+        case .l20: rows = g.prefix(20).map(pick)
         case .h2h:
             let names = Set([Hockey.fold(opp)] + (league.teams[opp]?.keys ?? []))
-            return g.filter { names.contains(Hockey.fold($0.opp)) }.map(\.zones)
-                + skater.prior.filter { names.contains(Hockey.fold($0.opp)) }.map(\.zones)
+            rows = g.filter { names.contains(Hockey.fold($0.opp)) }.map(pick)
+                + skater.prior.filter { names.contains(Hockey.fold($0.opp)) }.map(pickPrior)
         }
+        // a game row with no goal zones counts as no goals
+        return rows.map { $0.count == 9 ? $0 : [Double](repeating: 0, count: 9) }
     }
 
-    func zoneTotals(_ w: HockeyWindow) -> [Double] {
+    /// The Scoring Chart is offered when the skater's rows and the club's table both carry goals by zone.
+    var hasGoalChart: Bool {
+        guard let club, !club.goalZones.isEmpty else { return false }
+        return skater.games.contains { $0.goalZones.count == 9 } || skater.prior.contains { $0.goalZones.count == 9 }
+    }
+
+    func zoneTotals(_ w: HockeyWindow, goals: Bool = false) -> [Double] {
         var t = [Double](repeating: 0, count: 9)
-        for z in shotGames(w) { for i in 0..<9 { t[i] += z[i] } }
+        for z in zoneRows(w, goals: goals) { for i in 0..<9 { t[i] += z[i] } }
         return t
     }
 
-    func attempts(_ w: HockeyWindow) -> Double { zoneTotals(w).reduce(0, +) }
+    func attempts(_ w: HockeyWindow, goals: Bool = false) -> Double { zoneTotals(w, goals: goals).reduce(0, +) }
 
-    func share(_ w: HockeyWindow, _ i: Int) -> Double? {
-        let t = zoneTotals(w), all = t.reduce(0, +)
+    func share(_ w: HockeyWindow, _ i: Int, goals: Bool = false) -> Double? {
+        let t = zoneTotals(w, goals: goals), all = t.reduce(0, +)
         return all > 0 ? t[i] / all : nil
     }
 
-    func rank(_ w: HockeyWindow, _ i: Int) -> Int? {
-        club?.zones[w.key]?.ranks[i]
+    /// the share as the Player view shows it: a whole percent
+    func sharePercent(_ w: HockeyWindow, _ i: Int, goals: Bool = false) -> Int? {
+        share(w, i, goals: goals).map { Int(($0 * 100).rounded()) }
     }
 
-    func edge(_ w: HockeyWindow, _ i: Int) -> Double? {
-        guard let s = share(w, i), let r = rank(w, i) else { return nil }
-        return 0.4 * Double(r - 1) / 31 + 1.2 * s
+    func rank(_ w: HockeyWindow, _ i: Int, goals: Bool = false) -> Int? {
+        (goals ? club?.goalZones : club?.zones)?[w.key]?.ranks[i]
+    }
+
+    /// 0.4 x how weak the defense is in the zone, plus 1.2 x the shown whole-percent share (at most 0.6 of it).
+    func edge(_ w: HockeyWindow, _ i: Int, goals: Bool = false) -> Double? {
+        guard let p = sharePercent(w, i, goals: goals), let r = rank(w, i, goals: goals) else { return nil }
+        let e = 0.4 * Double(r - 1) / 31 + min(0.6, 1.2 * Double(p) / 100)
+        return (e * 1_000_000).rounded() / 1_000_000   // no float dust on the .400 and .600 lines
     }
 
     /// points per game and minutes per game over the last ten games
