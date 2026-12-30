@@ -22,6 +22,8 @@ The first card has the numbers for the prop on screen: a switch between the regu
 
 The key defense card ("Key TOR Rebounds + Assists Defense") shows what the opponent allows per game, with its league rank, for the stats behind the prop and then for the other main stats. It has a tab for the team as a whole and one for each position group in the backend's tables (guards, forwards, centers), and opens on the player's own group. Ranks are coloured for the side on screen: green helps it, red works against it. The backend groups players as G, F or C because that is how ESPN's box scores label them, so there are no separate point-guard or power-forward tabs, and it has no first-half or first-quarter numbers.
 
+For NHL skaters the card has three hockey pieces, laid out like the props.cash app's. **Shot Chart** draws the attacking end of the rink with nine zones. It switches between the player's share of his shot attempts from each zone, the opponent's league rank in attempts allowed from it, and an Edge figure that combines the two, over the season, the last 5, 10 or 20 games, or his games against this opponent. **Shot Outcomes** is a ring chart of how his attempts end (on goal, blocked, missed) beside the average for his position. Its **Matchup Insights** button opens a page about the opponent: conference place, last results, what it allows in shots, points, assists, goals and blocks with its league rank, what opposing skaters did in its last three games, power play against penalty kill, its ranks overall, at home and away, how rested it is, and the prop's prices. Goalies, and skaters the backend has no table for, get none of the three. The numbers come from the NHL's own play-by-play, which a daily job on the backend reads and stores; the cards stay hidden until it has run.
+
 The gold Team Breakdown button (the website's "Team info") sits at the top right and opens the same sheet as the website: team records, projected lineup, injury report (one team at a time, with a toggle) and team rankings (each side set to Offense Rank or Defense Rank, with a button that swaps them).
 
 Each piece of information has one home. The lineup and the injury report are only in Team Breakdown, starred props are only under My Picks, and a card does not repeat a number that another card on the same screen already shows.
@@ -30,7 +32,7 @@ Titles, tabs, buttons, menu options and field names are in title case ("My Picks
 
 ### Where the borrowed features came from
 
-- **props.cash**: the L10 chart in each row, DvP rank, matchup grade, edge column and the Market Movers tab.
+- **props.cash**: the L10 chart in each row, DvP rank, matchup grade, edge column, the Market Movers tab, and the hockey shot chart, shot outcomes and matchup page.
 - **Outlier**: the parlay sums under My Picks, the insights-style hot streaks, and main or alternate lines.
 
 Left out on purpose: +EV and arbitrage feeds, sharp-book odds, middle betting, real-time alerts and AI summaries. The backend records prices from five retail books every few hours, which is not enough for any of them.
@@ -90,6 +92,8 @@ The mock's test account is an admin, with sample accounts and sign-up requests b
 
 Four test helpers: `GET /__expire` ends every session, to test the quiet re-login; `GET /__failwatch?n=1` makes the mock refuse the next star that is saved; `GET /__short?n=1` cuts every game log to that many games, to test a player who has only just come back (`n=0` puts the full logs back); and `GET /__empty` takes every prop off the board, to test an empty list (`/__empty?on=0` puts them back).
 
+The mock has made-up hockey tables too, in the shapes the backend's daily hockey job writes. For development only, `NHL_REAL_DIR=/path/to/a/folder` serves real tables from a folder that job wrote in its dry run (`nhl_shots.py --dry`), and `NHL_REAL_AS="made-up name=real name"` shows a real skater's table on a made-up skater's card.
+
 The mock can also serve the website's own page, to preview website changes against the same made-up data: start it with `SITE_DIR=/path/to/the/site/folder` and open `http://localhost:8787/__login`, which signs the browser in as the test account and goes to the board.
 
 ## Project structure
@@ -104,6 +108,7 @@ Hand-written project using Xcode's file-system-synchronized group (same approach
 - `BoardModel.swift`, `BoardView.swift`, `PropRowView.swift`, `FilterSheet.swift`: the board
 - `DetailModel.swift`, `DetailView.swift`, `DetailCards.swift`: the prop detail screen
 - `ShotChart.swift`: the NBA shot chart (court drawing, source buttons, matchup insights)
+- `HockeyModels.swift`, `HockeyCards.swift`, `HockeyMatchup.swift`: the NHL shot tables, the Shot Chart and Shot Outcomes cards, and the Matchup page
 - `Controls.swift`: the shared toggles, text tabs, rank badges and menu pills (each answers a touch with a dip and a tick of haptic feedback, and slides its marker to the new choice)
 - `TeamInfo.swift`: the Team Breakdown button and its sheet (team records, team rankings; the lineup and injury cards are in `DetailCards.swift`)
 - `MoversView.swift`: the Movers tab

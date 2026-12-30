@@ -14,6 +14,7 @@ struct DetailView: View {
     let siblings: [Prop]
     @State private var showTeamInfo = false
     @State private var showFilters = false
+    @State private var showMatchup = false
 
     init(row: Prop, side: Side, siblings: [Prop]) {
         _m = StateObject(wrappedValue: DetailModel(row: row, side: side))
@@ -42,6 +43,10 @@ struct DetailView: View {
             VStack(spacing: 12) {
                 StatisticsCard(m: m, siblings: siblings)
                 FormCard(m: m)
+                if m.row.sport == "NHL", let h = m.hockey {
+                    HockeyShotChartCard(h: h, name: m.displayName)
+                    HockeyOutcomesCard(h: h, name: m.displayName, row: m.row) { showMatchup = true }
+                }
                 ShotChartCard(m: m)
                 MatchupInsightsCard(m: m)
                 BooksCard(m: m)
@@ -78,6 +83,9 @@ struct DetailView: View {
             }
         }
         .task { await m.load() }
+        .navigationDestination(isPresented: $showMatchup) {
+            if let h = m.hockey { HockeyMatchupPage(m: m, h: h) }
+        }
         .sheet(isPresented: $showTeamInfo) { TeamInfoSheet(m: m) }
         .sheet(isPresented: $showFilters) { GameFiltersSheet(m: m) }
     }

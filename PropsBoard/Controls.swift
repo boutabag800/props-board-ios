@@ -30,6 +30,8 @@ struct PillSegmented<Value: Hashable>: View {
     let options: [PillOption<Value>]
     @Binding var selection: Value
     var compact = false
+    /// A choice that needs more than an equal share of the width (a long name) takes it from the others.
+    var fitted = false
     @Namespace private var pill
 
     var body: some View {
@@ -45,6 +47,7 @@ struct PillSegmented<Value: Hashable>: View {
                             .font(.system(size: compact ? 12 : 14, weight: .semibold))
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
+                            .fixedSize(horizontal: fitted, vertical: false)
                     }
                     .foregroundStyle(on ? Theme.onAccent : Theme.mute)
                     .padding(.horizontal, 6)

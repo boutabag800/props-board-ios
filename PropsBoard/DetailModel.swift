@@ -11,6 +11,9 @@ final class DetailModel: ObservableObject {
     @Published private(set) var opp = OppStatResponse()
     @Published private(set) var card: NBACard?
     @Published private(set) var zones: ZonesResponse?
+    /// The hockey cards' data: nil for other sports, goalies and skaters without a table.
+    @Published private(set) var hockey: HockeyContext?
+    private var hockeyKey = ""
     @Published private(set) var lineups: [LineupTeam?] = []
     /// Every prop the board has for this player in this game: each stat, and each line of it.
     @Published private(set) var family: [Prop] = []
@@ -185,6 +188,12 @@ final class DetailModel: ObservableObject {
                 await self.fillHistory(p, mine)
             }
         }
+        if p.sport == "NHL" {
+            Task { [weak self] in
+                await self?.loadHockey(p)
+                await self?.fillHistory(p, mine)
+            }
+        }
         if p.sport == "NBA" {
             let oppName = data.opp ?? p.opp
             Task { [weak self] in
@@ -193,6 +202,32 @@ final class DetailModel: ObservableObject {
                 self.zones = z
             }
         }
+    }
+
+    /// The hockey tables belong to a player and a game, not to a stat or a line, so they are loaded
+    /// once and kept while the user moves between that player's props.
+    private func loadHockey(_ p: Prop) async {
+        let key = Fmt.norm(p.player) + "|" + p.game
+        guard key != hockeyKey else { return }
+        hockeyKey = key
+        hockey = nil
+        guard !p.stat.hasPrefix("goalie") else { return }
+        await RefData.shared.ensureNHL()
+        guard let league = RefData.shared.nhlLeague else {
+            if hockeyKey == key { hockeyKey = "" }   // try again the next time
+            return
+        }
+        let ctx = await HockeyContext.build(prop: p, league: league)
+        guard hockeyKey == key else { return }
+        hockey = ctx
+        // the league's own spelling ("Connor McDavid" for the board's "Connor Mcdavid"), when the app has none yet
+        if let n = ctx?.skater.name, n != p.player, properName == nil,
+           RefData.shared.properName(of: p.player, sport: p.sport) == nil, Fmt.norm(n) == Fmt.norm(p.player) {
+            properName = n
+        }
+        // nothing came back: a skater with no table yet, or a request that failed. Forget the key so
+        // the next prop of this player asks once more instead of staying empty until the card is reopened.
+        if ctx == nil { hockeyKey = "" }
     }
 
     /// The board takes its names from the sportsbook feed, which flattens capitals ("Donte

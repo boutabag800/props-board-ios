@@ -186,6 +186,17 @@ final class API {
         try await get("api/zones", [("player", p.player), ("opp", opp), ("team", p.team)])
     }
 
+    /// The NHL league table behind the hockey cards: shot outcomes by position, power play and penalty kill.
+    func hockeyLeague() async throws -> HockeyLeague? {
+        let r: DvPEnvelope<HockeyLeague> = try await get("api/dvp", [("sport", "nhlx")])
+        return r.dvp
+    }
+
+    /// One skater's shot zones and the opposing club's table. `opp` is "nhl CBJ", or just "nhl".
+    func hockeyZones(player: String, opp: String) async throws -> HockeyZonesResponse {
+        try await get("api/zones", [("player", "nhl " + player), ("opp", opp)])
+    }
+
     func lineup(sport: String, teams: String) async throws -> [LineupTeam?] {
         let r: LineupResponse = try await get("api/lineup", [("sport", sport), ("teams", teams)])
         return r.lineups

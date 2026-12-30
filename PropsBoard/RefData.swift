@@ -44,6 +44,8 @@ final class RefData: ObservableObject {
     @Published private(set) var teamTables: [String: TeamTable] = [:]
     @Published private(set) var collegeLogos: [String: [String: String]] = [:]
     @Published private(set) var injuries: [String: [InjuryTeam]] = [:]
+    /// The NHL league table, loaded once per session.
+    @Published private(set) var nhlLeague: HockeyLeague?
 
     private var positions: [String: [String: String]] = [:]
     /// sport key -> normalised name -> the name as the stats feed spells it ("Donte DiVincenzo")
@@ -53,7 +55,7 @@ final class RefData: ObservableObject {
 
     func reset() {
         dvp = [:]; vs = [:]; teamTables = [:]; collegeLogos = [:]; injuries = [:]
-        positions = [:]; properNames = [:]; rankCache = [:]; started = []
+        positions = [:]; properNames = [:]; rankCache = [:]; started = []; nhlLeague = nil
     }
 
     func ensureDvP(_ sport: String) async {
@@ -98,6 +100,13 @@ final class RefData: ObservableObject {
         }
     }
 
+    func ensureNHL() async {
+        guard nhlLeague == nil, !started.contains("nhlx") else { return }
+        started.insert("nhlx")
+        if let league = try? await API.shared.hockeyLeague() { nhlLeague = league }
+        started.remove("nhlx")   // a failed try can be repeated; a loaded table is kept by `nhlLeague`
+    }
+
     func teamTable(_ sport: String) -> TeamTable? { teamTables[sport.lowercased()] }
 
     func ensureLogos() async {
@@ -112,8 +121,8 @@ final class RefData: ObservableObject {
         if let list = try? await API.shared.injuries(path: path) { injuries[sport] = list } else { started.remove("inj:" + sport) }
     }
 
-    func logo(team: String?, sport: String, name: String? = nil) -> URL? {
-        Teams.logoURL(team: team, sport: sport, college: collegeLogos, name: name)
+    func logo(team: String?, sport: String, name: String? = nil, dark: Bool = false) -> URL? {
+        Teams.logoURL(team: team, sport: sport, college: collegeLogos, name: name, dark: dark)
     }
 
     /// A prop's own team logo. College teams are looked up by the name in the game title as well,

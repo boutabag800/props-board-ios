@@ -410,6 +410,92 @@ function zones(q) {
   };
 }
 
+// ---------- hockey: shot chart, shot outcomes, matchup tables ----------
+// The same three tables the nightly hockey job posts, in the same shapes: a skater ("pz"), a club
+// ("tdz") and the league table (dvp "nhlx"). Zone order everywhere: low left, low, low right,
+// boards left, slot, boards right, left, point, right (as the shooter sees the attacking end).
+const NHL_CODE = { C: 'C', LW: 'L', RW: 'R', D: 'D' };            // the feed's position letters
+const NHL_GROUP = { C: 'C', L: 'W', R: 'W', D: 'D' };
+const NHL_SHAPE = {                                                // where each kind of skater shoots from
+  D: [0.03, 0.04, 0.01, 0.06, 0.30, 0.02, 0.30, 0.15, 0.09],
+  C: [0.07, 0.22, 0.07, 0.05, 0.42, 0.05, 0.05, 0.03, 0.04],
+  L: [0.10, 0.16, 0.04, 0.12, 0.36, 0.03, 0.12, 0.03, 0.04],
+  R: [0.04, 0.16, 0.10, 0.03, 0.36, 0.12, 0.04, 0.03, 0.12],
+};
+const isoDay = daysAgo => new Date(Date.now() - daysAgo * 86400e3).toISOString().slice(0, 10);
+const metaDay = meta => {                                          // "12/27|vs|TOR" -> this season's date
+  const [m, d] = meta.split('|')[0].split('/').map(Number), now = new Date();
+  const y = m > now.getMonth() + 2 ? now.getFullYear() - 1 : now.getFullYear();
+  return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+};
+function spread9(r, n, shape) {                                    // n attempts dropped into the nine zones
+  const z = Array(9).fill(0);
+  for (let i = 0; i < n; i++) { let u = r(), k = 0; while (k < 8 && (u -= shape[k]) > 0) k++; z[k]++; }
+  return z;
+}
+function nhlSkater(p) {
+  const code = NHL_CODE[p.pos]; if (!code) return null;
+  const r = rng('nhl' + p.name), shape = NHL_SHAPE[code], isD = code === 'D';
+  const g = p.log.map(x => {
+    const on = x.vals.shots_onGoal ?? 0, bl = Math.round(on * (isD ? 0.85 : 0.4) + r() * 1.5), mi = Math.round(on * 0.5 + r() * 1.4);
+    const a = Math.min(x.vals.assists ?? 0, x.vals.points ?? 0), goals = Math.min(on, Math.max(0, (x.vals.points ?? 0) - a));
+    return [metaDay(x.meta), x.opp, x.meta.includes('|vs|') ? 1 : 0, Math.round(60 * (isD ? 19 + 6 * p.w : 14 + 6 * p.w) + (r() - 0.5) * 200),
+      goals, a, on, Math.round((isD ? 1.6 : 0.6) * 2 * r()), Math.round(2.4 * r()), spread9(r, on + bl + mi, shape), on, bl, mi];
+  });
+  const opp = (SCHEDULE.find(s => s.sport === 'NHL' && (s.away === p.team || s.home === p.team)) || {});
+  const foe = opp.away === p.team ? opp.home : opp.away;
+  const old = Array.from({ length: 8 }, (_, i) => {
+    const on = Math.round(1 + 3 * r()), bl = Math.round(on * (isD ? 0.8 : 0.4)), mi = Math.round(on * 0.5);
+    return [isoDay(250 + i * 9), i % 3 === 0 && foe ? foe : NHL[Math.floor(r() * NHL.length)].ab, spread9(r, on + bl + mi, shape), on, bl, mi];
+  }).filter(x => x[1] !== p.team);
+  return { sp: 'NHL', id: 8470000 + hash(p.name) % 9000, n: p.name, t: p.team, pos: code, hs: '', u: isoDay(1), season: '26/27', g, p: old };
+}
+function nhlClub(t) {
+  const r = rng('nhlclub' + t.ab), rk = () => 1 + Math.floor(r() * 32);
+  const zt = base => ({ v: [2.4, 6.9, 2.5, 3.0, 21.0, 2.9, 6.9, 4.4, 6.8].map(v => round1(v * (0.85 + 0.3 * r()) * base * 10) / 10), r: Array.from({ length: 9 }, rk), n: 34 });
+  const per = { ALL: { sog: 28.5, g: 3.0, a: 5.1, p: 8.1, blk: 14.2, hit: 21.0 }, D: { sog: 8.4, g: 0.45, a: 1.6, p: 2.05, blk: 7.6, hit: 6.9 },
+    F: { sog: 20.1, g: 2.55, a: 3.5, p: 6.05, blk: 6.6, hit: 14.1 }, C: { sog: 7.4, g: 0.95, a: 1.5, p: 2.45, blk: 2.4, hit: 4.8 }, W: { sog: 12.7, g: 1.6, a: 2.0, p: 3.6, blk: 4.2, hit: 9.3 } };
+  const venue = () => Object.fromEntries(Object.entries(per).map(([grp, st]) => [grp, Object.fromEntries(Object.entries(st).map(([k, v]) => [k, [Math.round(v * (0.85 + 0.3 * r()) * 100) / 100, rk()]]))]));
+  // recent opponents come from the clubs that have skaters here, so the "recent games against" table has rows
+  const staffed = new Set(PLAYERS.filter(p => p.sport === 'NHL').map(p => p.team));
+  const others = NHL.filter(x => x.ab !== t.ab && staffed.has(x.ab)), game = SCHEDULE.find(s => s.sport === 'NHL' && (s.away === t.ab || s.home === t.ab));
+  const past = Array.from({ length: 6 }, (_, i) => { const f = Math.floor(r() * 6), a = Math.floor(r() * 6); return [isoDay(2 + i * 2 + (i > 2 ? 1 : 0)), others[Math.floor(r() * others.length)].ab, r() < 0.5 ? 1 : 0, f === a ? f + 1 : f, a, f === a ? 'OT' : 'REG']; });
+  const rec3 = past.slice(0, 3).flatMap(([d, o]) => PLAYERS.filter(p => p.sport === 'NHL' && p.team === o && NHL_CODE[p.pos]).map(p => {
+    const a = Math.floor(r() * 2.2), goals = r() < 0.25 ? 1 : 0, parts = p.name.split(' ');
+    return [`${parts[0][0]}. ${parts.slice(1).join(' ')}`, NHL_GROUP[NHL_CODE[p.pos]], o, `${+d.slice(5, 7)}/${+d.slice(8, 10)}`, goals, a, Math.floor(r() * 5), Math.floor(r() * 4), Math.floor(r() * 4)];
+  }));
+  const pct = round1(14 + 12 * r()), kill = round1(72 + 14 * r());
+  return { sp: 'NHL', t: t.ab, n: t.name, c: t.nick === 'Leafs' ? 'Maple Leafs' : t.nick === 'Knights' ? 'Golden Knights' : t.nick, u: isoDay(1), season: '26/27', gp: 34,
+    conf: ['EDM', 'VGK', 'WPG', 'NSH'].includes(t.ab) ? 'Western' : 'Eastern', confRank: 1 + Math.floor(r() * 16), div: '', divRank: 1 + Math.floor(r() * 8),
+    rec: `${14 + Math.floor(r() * 9)}-${9 + Math.floor(r() * 8)}-${Math.floor(r() * 6)}`, past, dates: past.map(x => x[0]).concat([isoDay(15), isoDay(17), isoDay(19)]),
+    up: game ? [[game.t.slice(0, 10), game.away === t.ab ? game.home : game.away, game.home === t.ab ? 1 : 0]] : [],
+    pp: { g: 18, o: 98, pct, pg: round1(2.4 + r()), rk: rk() }, pk: { ga: 22, o: 95, pct: kill, pg: round1(2.3 + r()), rk: rk() },
+    z: { szn: zt(1), l5: zt(1.02), l10: zt(0.99), l20: zt(1), two: zt(1.01) }, alw: { all: venue(), home: venue(), away: venue() }, rec3 };
+}
+const NHL_LEAGUE = (() => {
+  const clubs = Object.fromEntries(NHL.map(t => [t.ab, nhlClub(t)]));
+  return { clubs, league: { u: isoDay(1), season: '26/27', sid: 20262027, games: 612,
+    pos: { D: { n: 22795, on: 42.3, bl: 32.3, mi: 25.4 }, F: { n: 47996, on: 51.4, bl: 19.6, mi: 29.0 }, C: { n: 17650, on: 52.6, bl: 19.1, mi: 28.3 }, W: { n: 30346, on: 50.7, bl: 19.9, mi: 29.4 } },
+    teams: Object.fromEntries(NHL.map(t => [t.ab, { n: t.name, c: clubs[t.ab].c, k: [t.ab.toLowerCase(), norm(clubs[t.ab].c), norm(t.name)] }])),
+    pp: Object.fromEntries(NHL.map(t => [t.ab, clubs[t.ab].pp])), pk: Object.fromEntries(NHL.map(t => [t.ab, clubs[t.ab].pk])) } };
+})();
+// Development only: NHL_REAL_DIR=<folder written by `nhl_shots.py --dry`> serves those real tables in place of
+// the made-up ones, to see real numbers, long club names and headshots. The board stays made up, so
+// NHL_REAL_AS="dane sterling=lane hutson" shows a real skater's table on a made-up skater's card.
+const NHL_REAL_DIR = process.env.NHL_REAL_DIR || '';
+const NHL_REAL_AS = Object.fromEntries((process.env.NHL_REAL_AS || '').split(';').filter(s => s.includes('=')).map(s => s.split('=').map(norm)));
+const realTable = name => {
+  if (!NHL_REAL_DIR || !/^[a-z_]+$/.test(name)) return null;
+  try { return JSON.parse(fs.readFileSync(path.join(NHL_REAL_DIR, name + '.json'), 'utf8')); } catch { return null; }
+};
+// /api/zones for hockey: the page asks for "nhl <name>" and "nhl <club>", and the site keeps letters only
+function nhlZones(q) {
+  const who = norm(q.get('player')).slice(3), club = norm(q.get('opp')).slice(3).toUpperCase();
+  const p = PLAYERS.find(x => x.sport === 'NHL' && norm(x.name) === who);
+  return { pz: realTable('pz_nhl' + (NHL_REAL_AS[who] || who)) ?? (p ? nhlSkater(p) : null),
+    tdz: realTable('tdz_nhl' + club.toLowerCase()) ?? NHL_LEAGUE.clubs[club] ?? null, pz2: null, tdz2: null };
+}
+
 // ---------- admin dashboard (accounts, sign-up requests, password resets) ----------
 // The same routes, rules and error wording as the real site. The test login is the admin unless
 // the server is started with MOCK_ADMIN=0, which shows the app as an ordinary account sees it.
@@ -531,9 +617,9 @@ const server = http.createServer(async (req, res) => {
     case '/api/linehistory': return send(res, 200, lineHistory(q));
     case '/api/oppstat': return send(res, 200, oppStat(q));
     case '/api/nbacard': return send(res, 200, nbaCard(q));
-    case '/api/zones': return send(res, 200, zones(q));
+    case '/api/zones': return send(res, 200, norm(q.get('player')).startsWith('nhl') || norm(q.get('opp')).startsWith('nhl') ? nhlZones(q) : zones(q));
     case '/api/lineup': return send(res, 200, lineup(q));
-    case '/api/dvp': return send(res, 200, { dvp: DVP[q.get('sport')] ?? null });
+    case '/api/dvp': return send(res, 200, { dvp: norm(q.get('sport')) === 'nhlx' ? realTable('dvp_nhlx') ?? NHL_LEAGUE.league : DVP[q.get('sport')] ?? null });
     case '/api/grouppicks': {
       const picks = {};
       ROWS.filter(r => r.is_main && (!q.get('sport') || r.sport === q.get('sport'))).slice(0, 2)

@@ -57,7 +57,9 @@ enum Teams {
     /// `college` is the id table the API serves for NCAA logos (sport -> team key -> ESPN id).
     /// `name` is the team's full name when it is known; the college table is mostly keyed by name,
     /// so it finds logos the short code alone can't.
-    static func logoURL(team: String?, sport: String, college: [String: [String: String]] = [:], name: String? = nil) -> URL? {
+    /// `dark` asks for the version drawn for a dark background. Only the hockey cards use it: all 32
+    /// NHL clubs have one (checked), the other leagues are not checked.
+    static func logoURL(team: String?, sport: String, college: [String: [String: String]] = [:], name: String? = nil, dark: Bool = false) -> URL? {
         let t = (team ?? "").trimmingCharacters(in: .whitespaces).uppercased()
         if sport == "NCAAB" || sport == "WNCAAB" {
             guard let map = college[sport] else { return nil }
@@ -70,7 +72,7 @@ enum Teams {
         guard !t.isEmpty else { return nil }
         guard let league = espnLeague[sport], t.count >= 2, t.count <= 4, t.allSatisfy({ $0.isLetter }) else { return nil }
         let code = logoAlias[sport]?[t] ?? t.lowercased()
-        return URL(string: "https://a.espncdn.com/i/teamlogos/\(league)/500/\(code).png")
+        return URL(string: "https://a.espncdn.com/i/teamlogos/\(league)/\(dark ? "500-dark" : "500")/\(code).png")
     }
 
     /// NBA nickname (last word of the team name) -> the abbreviation the defence tables are keyed by.
