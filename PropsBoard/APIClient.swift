@@ -429,6 +429,8 @@ final class API {
         try await post("api/admin/users/block", ["username": username, "on": on])
     }
 
+    func adminDiscordCheck() async throws -> DiscordCheck { try await get("api/admin/discord/check") }
+
     func adminChannels() async throws -> [AdminChannel] {
         let r: AdminChannelsResponse = try await get("api/admin/chat/channels")
         return r.channels

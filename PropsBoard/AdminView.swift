@@ -66,6 +66,10 @@ final class AdminModel: ObservableObject {
     /// Dashboard is exactly what it was before Discord.
     @Published private(set) var settings: AdminSettings?
     @Published private(set) var channels: [AdminChannel] = []
+    /// True when the channel list could not be loaded (the bot cannot read the server).
+    @Published private(set) var channelsFailed = false
+    /// The Discord Setup card's check; run on its button, or by itself when the channel list fails with `discord`.
+    let setup = DiscordSetupModel()
 
     var discordOn: Bool { settings?.discord == true }
     /// The old password tools (add an account, requests, resets) show only while passwords are on.
@@ -76,10 +80,22 @@ final class AdminModel: ObservableObject {
         if let s = try? await API.shared.adminSettings() { settings = s }
         do {
             users = try await API.shared.adminUsers()
+        } catch is CancellationError {
         } catch {
             notice = Notice(text: Self.sentence(error), ok: false)
         }
-        if discordOn, settings?.chat == true, let list = try? await API.shared.adminChannels() { channels = list }
+        if discordOn, settings?.chat == true {
+            do {
+                channels = try await API.shared.adminChannels()
+                channelsFailed = false
+                if setup.shown { await setup.run() }      // a result already on screen is brought up to date
+            } catch is CancellationError {
+            } catch {
+                channels = []
+                channelsFailed = true
+                if case APIError.http(_, let word) = error, word == "discord" { await setup.run() }
+            }
+        }
         // no requests is the usual case; a failure here just leaves the section out, as on the website
         requests = passwordsOn ? ((try? await API.shared.adminRequests()) ?? []) : []
     }
@@ -225,6 +241,7 @@ struct AdminView: View {
                     if let issued = model.issued { issuedCard(issued) }
                     if model.discordOn {
                         signInCard
+                        DiscordSetupCard(model: model.setup)
                         if model.settings?.chat == true { channelsCard }
                     }
                     if model.passwordsOn {
@@ -258,7 +275,9 @@ struct AdminView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
-            .refreshable { await model.load() }
+            // The load changes what is on screen as it goes, and a redraw cancels a pull-to-refresh's own task;
+            // a task of its own lets the load finish while the spinner waits for it.
+            .refreshable { await Task { await model.load() }.value }
             .task { await model.load() }
             // a password on screen does not outlive the visit to this tab
             .onDisappear { model.issued = nil; copied = false }
@@ -598,12 +617,17 @@ struct AdminView: View {
         let groups = Self.groups(model.channels)
         return VStack(alignment: .leading, spacing: 4) {
             CardTitle(text: "Chat Channels")
-            Text("Everyone in your server who can see a channel in Discord can see it here.")
-                .font(.system(size: 12))
-                .foregroundStyle(Theme.mute)
-                .padding(.bottom, 4)
-            if groups.isEmpty {
-                Text("No channels found.").font(.system(size: 13)).foregroundStyle(Theme.mute)
+            if model.channelsFailed {
+                Text("The bot could not read your server. Discord Setup above shows why.")
+                    .font(.system(size: 13)).foregroundStyle(Theme.mute)
+            } else {
+                Text("Everyone in your server who can see a channel in Discord can see it here.")
+                    .font(.system(size: 12))
+                    .foregroundStyle(Theme.mute)
+                    .padding(.bottom, 4)
+                if groups.isEmpty {
+                    Text("No channels found.").font(.system(size: 13)).foregroundStyle(Theme.mute)
+                }
             }
             ForEach(Array(groups.enumerated()), id: \.offset) { _, group in
                 if let name = group.name {

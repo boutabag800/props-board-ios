@@ -21,7 +21,7 @@ export function makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey }
   const APP_URL = 'propsboard://auth';
 
   // ---------- switches (test helpers) ----------
-  const S = { discord: true, chat: true, down: false, discordDown: false, passwords: true, gapMs: 2000, chosen: null };
+  const S = { discord: true, chat: true, down: false, discordDown: false, passwords: true, gapMs: 2000, chosen: null, setup: 'ok' };
 
   // ---------- small local pictures ----------
   const COLORS = [[88, 101, 242], [237, 66, 69], [60, 190, 110], [230, 190, 40], [235, 69, 158], [26, 160, 190], [243, 140, 20], [155, 89, 182], [52, 120, 219], [110, 120, 125], [200, 90, 60], [90, 160, 60]];
@@ -335,7 +335,11 @@ ${links}
     if (route === '/__discord') {
       if (q.has('on')) S.discord = q.get('on') !== '0';
       if (q.has('down')) S.discordDown = q.get('down') === '1';
-      note(res, `Discord sign-in is ${S.discord ? 'on' : 'off'}${S.discordDown ? ' but not answering' : ''}`); return true;
+      if (q.has('setup')) {
+        if (!(q.get('setup') in SETUPS)) { send(res, 400, { error: 'setup must be one of ' + Object.keys(SETUPS).join(', ') }); return true; }
+        S.setup = q.get('setup');
+      }
+      note(res, `Discord sign-in is ${S.discord ? 'on' : 'off'}${S.discordDown ? ' but not answering' : ''}, setup check: ${S.setup}`); return true;
     }
     if (route === '/__chat') {
       if (q.has('on')) S.chat = q.get('on') !== '0';
@@ -379,6 +383,45 @@ ${links}
   }
   const linkTries = new Map();
 
+  // The Discord Setup check (GET /api/admin/discord/check): what each state of /__discord?setup=<name> answers.
+  // A line is [ok, why] or null for "not checked because an earlier line failed". A state in which one of the
+  // bot's own lines fails also makes the channel list answer 502 { error: "discord" }, as the real server does.
+  const SETUPS = {
+    ok: null,
+    refused: [[true], [false, 'refused'], null, null],
+    swapped: [[false, 'swapped'], [false, 'swapped'], null, null],
+    reach: [[false, 'reach'], [false, 'reach'], null, null],
+    limit: [[false, 'limit'], [false, 'limit'], null, null],
+    unsure: [[false, 'unsure'], [false, 'unsure'], null, null],
+    secretholdstoken: [[false, 'token'], [true], [true], [true]],
+    secretrefused: [[false, 'refused'], [true], [true], [true]],
+    bothwrong: [[false, 'refused'], [false, 'secret'], null, null],
+    tokenmissing: [[true], [false, 'missing'], null, null],
+    tokenchars: [[true], [false, 'chars'], null, null],
+    tokenissecret: [[true], [false, 'secret'], null, null],
+    serverid: [[true], [true], [false, 'id'], null],
+    notin: [[true], [true], [false, 'notin'], null],
+    nochannels: [[true], [true], [true], [false, 'none']],
+  };
+  function setupCheck() {
+    const keys = ['secret', 'token', 'server', 'channels'];
+    const rows = SETUPS[S.setup];
+    const checks = keys.map((key, i) => {
+      if (!rows) {
+        const good = { key, ok: true };
+        if (key === 'server') good.name = GUILD.name;
+        if (key === 'channels') good.n = CHANNELS.length;
+        return good;
+      }
+      const row = rows[i];
+      if (!row) return { key, ok: null };
+      return row[0] ? { key, ok: true, ...(key === 'server' ? { name: GUILD.name } : {}), ...(key === 'channels' ? { n: CHANNELS.length } : {}) } : { key, ok: false, why: row[1] };
+    });
+    return { ok: checks.every(c => c.ok === true), checks };
+  }
+  // The bot works when its own three lines pass; a wrong client secret alone leaves the channel list answering.
+  const botBroken = () => { const rows = SETUPS[S.setup]; return !!rows && !rows.slice(1).every(r => r && r[0]); };
+
   async function admin(route, req, res, sess, o) {
     if (!isAdmin(sess.user)) return send(res, 403, { error: 'admin only' });
     const get = req.method === 'GET';
@@ -393,9 +436,13 @@ ${links}
       const old = [...users.values()].filter(a => a.old && a.username !== SEED.username);
       return send(res, 200, { password_login: S.passwords ? 'on' : 'off', discord: S.discord, chat: S.discord && S.chat, linked: old.filter(a => a.discordId).length, unlinked: old.filter(a => !a.discordId).length });
     }
+    if (route === '/api/admin/discord/check' && get) {
+      if (!S.discord) return send(res, 503, { error: 'off' });
+      return send(res, 200, setupCheck());
+    }
     if (route === '/api/admin/chat/channels' && (get || req.method === 'POST')) {
       if (!(S.discord && S.chat)) return send(res, 503, { error: 'off' });
-      if (S.down) return send(res, 502, { error: 'discord' });
+      if (S.down || botBroken()) return send(res, 502, { error: 'discord' });
       if (get) return send(res, 200, { channels: CHANNELS.map(c => ({ id: c.id, name: c.name, category: c.category, on: S.chosen.has(c.id), send: true })) });
       const b = await readBody(req);
       if (!Array.isArray(b.ids)) return send(res, 400, { error: 'ids is required' });

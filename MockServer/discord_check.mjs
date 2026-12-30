@@ -356,6 +356,43 @@ try {
   check('admin channels: save', r.status === 200 && (await get(C[0], '/api/chat/state')).json.channels.length === 2 && (await get(ADM, '/api/admin/chat/channels')).json.channels[2].on === false);
   await post(ADM, '/api/admin/chat/channels', { ids: [gen, pic, sta] });
 
+  // Discord Setup check
+  const keysOf = j => j.checks.map(c => c.key).join();
+  r = await get(anon, '/api/admin/discord/check');
+  check('setup check: signed out is 401', r.status === 401);
+  check('setup check: non-admin is 403', (await get(C[0], '/api/admin/discord/check')).status === 403);
+  r = await get(ADM, '/api/admin/discord/check');
+  const nCh = (await get(ADM, '/api/admin/chat/channels')).json.channels.length;
+  check('setup check: all good, four lines in order, ok true', r.status === 200 && r.json.ok === true && keysOf(r.json) === 'secret,token,server,channels' && r.json.checks.every(c => c.ok === true && !('why' in c)), JSON.stringify(r.json));
+  check('setup check: server name and channel count match the mock', r.json.checks[2].name === 'Mock Props Club' && r.json.checks[3].n === nCh && nCh === 3, JSON.stringify(r.json.checks));
+  await get(anon, '/__discord?setup=refused');
+  r = await get(ADM, '/api/admin/discord/check');
+  check('setup check refused: secret ok, token refused, server and channels null', r.status === 200 && r.json.ok === false && r.json.checks[0].ok === true && r.json.checks[1].ok === false && r.json.checks[1].why === 'refused' && r.json.checks[2].ok === null && r.json.checks[3].ok === null && keysOf(r.json) === 'secret,token,server,channels', JSON.stringify(r.json));
+  r = await get(ADM, '/api/admin/chat/channels');
+  check('setup check refused: the channel list is 502 discord', r.status === 502 && r.json.error === 'discord');
+  await get(anon, '/__discord?setup=swapped');
+  r = await get(ADM, '/api/admin/discord/check');
+  check('setup check swapped: both lines swapped, others null', r.json.ok === false && r.json.checks[0].why === 'swapped' && r.json.checks[1].why === 'swapped' && r.json.checks[2].ok === null && r.json.checks[3].ok === null, JSON.stringify(r.json));
+  await get(anon, '/__discord?setup=reach');
+  r = await get(ADM, '/api/admin/discord/check');
+  check('setup check reach: both lines reach, others null', r.json.ok === false && r.json.checks[0].why === 'reach' && r.json.checks[1].why === 'reach' && r.json.checks[2].ok === null && r.json.checks[3].ok === null, JSON.stringify(r.json));
+  await get(anon, '/__discord?setup=notin');
+  r = await get(ADM, '/api/admin/discord/check');
+  check('setup check notin: server line fails with notin, channels null', r.json.checks[2].ok === false && r.json.checks[2].why === 'notin' && r.json.checks[3].ok === null, JSON.stringify(r.json));
+  check('setup check: an unknown state name is 400 and changes nothing', (await get(anon, '/__discord?setup=nonsense')).status === 400 && (await get(ADM, '/api/admin/discord/check')).json.checks[2].why === 'notin');
+  await get(anon, '/__discord?setup=secretrefused');
+  r = await get(ADM, '/api/admin/discord/check');
+  check('setup check, client secret refused alone: the bot lines still pass and the channel list still answers', r.json.ok === false && r.json.checks[0].why === 'refused' && r.json.checks.slice(1).every(c => c.ok === true) && r.json.checks[3].n === nCh && (await get(ADM, '/api/admin/chat/channels')).status === 200, JSON.stringify(r.json));
+  await get(anon, '/__discord?setup=bothwrong');
+  r = await get(ADM, '/api/admin/discord/check');
+  check('setup check, both values wrong: secret refused, token holds a secret, the rest not checked', r.json.checks[0].why === 'refused' && r.json.checks[1].why === 'secret' && r.json.checks[2].ok === null && r.json.checks[3].ok === null && (await get(ADM, '/api/admin/chat/channels')).status === 502, JSON.stringify(r.json));
+  await get(anon, '/__discord?setup=ok');
+  check('setup check back to ok: all good and the channel list answers again', (await get(ADM, '/api/admin/discord/check')).json.ok === true && (await get(ADM, '/api/admin/chat/channels')).status === 200);
+  await get(anon, '/__discord?on=0');
+  r = await get(ADM, '/api/admin/discord/check');
+  check('setup check: Discord off is 503 off', r.status === 503 && r.json.error === 'off');
+  await get(anon, '/__discord?on=1');
+
   // ---------- sending ----------
   const send = (j, channel, text) => post(j, '/api/chat/send', { channel, text });
   r = await send(C[0], gen, '  Hello from the check  ');
