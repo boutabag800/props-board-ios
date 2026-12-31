@@ -247,10 +247,28 @@ struct MoversView: View {
         }
     }
 
+    /// A section opens with a real title and, under it, its sentence as a subtitle. The subtitle's
+    /// size is a set share of the title's, so the two stay in proportion if the title changes.
+    private enum Heading {
+        static let title: CGFloat = 20
+        static let subtitle: CGFloat = (title * 0.7).rounded()
+    }
+
     private func section<Content: View>(_ title: String, _ subtitle: String, @ViewBuilder content: () -> Content) -> some View {
+        // 10 between the rows, as before; the heading gets a little more room under it
         VStack(alignment: .leading, spacing: 10) {
-            CardTitle(text: title)
-            Text(subtitle).font(.system(size: 12)).foregroundStyle(Theme.mute)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title)
+                    .font(.system(size: Heading.title, weight: .bold))
+                    .foregroundStyle(Theme.text)
+                    .accessibilityAddTraits(.isHeader)
+                Text(subtitle)
+                    .font(.system(size: Heading.subtitle))
+                    .foregroundStyle(Theme.mute)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.bottom, 2)
             content()
         }
         .card()
