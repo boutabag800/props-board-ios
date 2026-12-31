@@ -9,10 +9,22 @@ import Charts
 final class ProfileModel: ObservableObject {
     @Published private(set) var profile: LBProfile?
     @Published private(set) var failed = false
+    /// true while the Follow button waits for its answer
+    @Published private(set) var following = false
+    /// the entries whose Copy button waits for its answer
+    @Published private(set) var copying: Set<UUID> = []
+    @Published var note: LBNote?
+    private var seq = 0
+    /// bumped by every change made from an answer, so a card that was on its way is not drawn over it
+    private var changes = 0
 
     func load(_ id: String) async {
+        seq += 1
+        let mine = seq, seen = changes
         do {
-            profile = try await API.shared.lbProfile(id)
+            let p = try await API.shared.lbProfile(id)
+            guard mine == seq, seen == changes else { return }
+            profile = p
             failed = false
         } catch is CancellationError {
         } catch APIError.unauthorized {
@@ -20,17 +32,62 @@ final class ProfileModel: ObservableObject {
             if profile == nil { failed = true }
         }
     }
+
+    /// Follow, or stop following. The button and the Followers number change from the answer.
+    func toggleFollow(_ id: String) async {
+        guard !following, let s = profile?.social else { return }
+        following = true
+        defer { following = false }
+        do {
+            let a = try await API.shared.lbFollow(id, on: !s.follows)
+            guard profile?.u == id else { return }
+            changes += 1
+            profile?.social?.follows = a.follows
+            profile?.social?.followers = a.followers
+        } catch is CancellationError {
+        } catch APIError.unauthorized {
+        } catch {
+            note = LBNote(text: LB.followSentence(error), ok: false)
+        }
+    }
+
+    /// Copies an entry into My Picks. True when it worked (the caller then refreshes My Picks and the stars).
+    func copy(_ e: LBEntry, owner: String) async -> Bool {
+        guard let ref = e.copy, !copying.contains(e.id) else { return false }
+        copying.insert(e.id)
+        defer { copying.remove(e.id) }
+        do {
+            let a = try await API.shared.lbCopy(owner: owner, ref: ref)
+            guard profile?.u == owner else { return true }
+            changes += 1
+            if let i = profile?.recent.firstIndex(where: { $0.id == e.id }) { profile?.recent[i].have = true }
+            if let n = a.copies { profile?.social?.copies = n }
+            note = LBNote(text: ref.slip != nil ? "Slip added to My Picks." : "Added to My Picks.", ok: true)
+            return true
+        } catch is CancellationError {
+            return false
+        } catch APIError.unauthorized {
+            return false
+        } catch {
+            note = LBNote(text: LB.copySentence(error, slip: ref.slip != nil), ok: false)
+            if LB.copyRefreshes(error) { await load(owner) }
+            return false
+        }
+    }
 }
 
 struct LBProfileView: View {
     let person: LBPerson
     @StateObject private var model = ProfileModel()
+    @EnvironmentObject private var board: BoardModel
+    @State private var loadedOnce = false
 
     var body: some View {
         ScrollView {
             VStack(spacing: 12) {
                 if let p = model.profile {
                     header(p)
+                    social(p)
                     if let top = p.top { LBTotalsRow(profile: p, top: top) }
                     tiles(p)
                     streak(p)
@@ -60,7 +117,34 @@ struct LBProfileView: View {
         .navigationTitle(person.name)
         .navigationBarTitleDisplayMode(.inline)
         .refreshable { await model.load(person.id) }
-        .task { await model.load(person.id) }
+        .task {
+            await model.load(person.id)
+            loadedOnce = true
+        }
+        // coming back from a list: a Follow made there may have changed these numbers
+        .onAppear { if loadedOnce { Task { await model.load(person.id) } } }
+        .overlay(alignment: .bottom) {
+            if let note = model.note {
+                LBNoteBanner(note: note) { model.note = nil }
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: model.note)
+    }
+
+    // MARK: Follow and the counters (round 14)
+
+    @ViewBuilder
+    private func social(_ p: LBProfile) -> some View {
+        if let s = p.social {
+            VStack(spacing: 4) {
+                if !p.me {
+                    LBFollowButton(name: p.name, following: s.follows, busy: model.following) {
+                        Task { await model.toggleFollow(p.u) }
+                    }
+                }
+                LBCounters(person: LBPerson(id: p.u, name: p.name, avatar: p.avatar), social: s)
+            }
+        }
     }
 
     // MARK: Header and tiles
@@ -359,20 +443,62 @@ struct LBProfileView: View {
                     if let name = lockName(e.lk) { Text("🔒 \(name)").font(.system(size: 12)).foregroundStyle(Theme.mute) }
                 }
             }
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 6)
             VStack(alignment: .trailing, spacing: 3) {
-                Text(stateWord(e.state))
-                    .font(.system(size: 12, weight: .bold))
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 3)
-                    .foregroundStyle(tone)
-                    .background(tone.opacity(0.16), in: Capsule())
-                if e.state != "pending" {
-                    Text(LB.units(e.units)).font(.system(size: 15, weight: .bold)).monospacedDigit().foregroundStyle(tone)
+                VStack(alignment: .trailing, spacing: 3) {
+                    Text(stateWord(e.state))
+                        .font(.system(size: 12, weight: .bold))
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .foregroundStyle(tone)
+                        .background(tone.opacity(0.16), in: Capsule())
+                    if e.state != "pending" {
+                        Text(LB.units(e.units)).font(.system(size: 15, weight: .bold)).monospacedDigit().foregroundStyle(tone)
+                    }
                 }
+                .accessibilityElement(children: .combine)
+                if e.copy != nil { copyControl(e) }
             }
         }
-        .accessibilityElement(children: .combine)
+    }
+
+    /// Under the state of an entry that has not started: Copy, or "In My Picks" once the viewer holds it.
+    @ViewBuilder
+    private func copyControl(_ e: LBEntry) -> some View {
+        if e.have {
+            Text("In My Picks")
+                .font(.system(size: 12, weight: .medium))
+                .foregroundStyle(Theme.mute)
+                .frame(minHeight: 30)
+        } else {
+            let busy = model.copying.contains(e.id)
+            Button {
+                guard let p = model.profile else { return }
+                Task {
+                    if await model.copy(e, owner: p.u) { await board.loadWatch() }
+                }
+            } label: {
+                ZStack {
+                    Text("Copy").font(.system(size: 13, weight: .semibold)).opacity(busy ? 0 : 1)
+                    if busy { ProgressView().tint(Theme.accent) }
+                }
+                .foregroundStyle(Theme.accent)
+                .frame(minWidth: 62, minHeight: 28)
+                .overlay(Capsule().stroke(Theme.accent, lineWidth: 1.5))
+                .frame(minHeight: 44)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(PressStyle())
+            .disabled(busy)
+            .accessibilityLabel("Copy \(copySummary(e))")
+        }
+    }
+
+    private func copySummary(_ e: LBEntry) -> String {
+        if e.kind == "slip" { return "\(e.legs.count)-pick slip" }
+        guard let leg = e.legs.first else { return "pick" }
+        return "\(Fmt.playerName(leg.player)), \(LB.legText(side: leg.side, line: leg.line, stat: leg.stat))"
     }
 
     private func stateWord(_ s: String) -> String {

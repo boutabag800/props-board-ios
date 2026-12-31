@@ -1,6 +1,6 @@
 // A made-up leaderboard for the mock server: starring with a typed price, slips, locks, the day, week and
 // all-time boards, the weekly finale guess, a person's card with milestones, and search across every sport
-// (props-board-site/tests/leaderboard_contract.md, sections 1 to 7 and 9). Everything here is made up: a dozen
+// (props-board-site/tests/leaderboard_contract.md, sections 1 to 7, 9 and 10: Follow and Copy). Everything here is made up: a dozen
 // people, three weeks of results, all computed from entries by the contract's rules, never typed as totals.
 // The mock has its own clock (`/__clock`), and every "now" below reads the one function `now()`.
 
@@ -248,6 +248,18 @@ export function makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT }) {
     for (let i = 0; i < 3; i++) entries.push(histPick(R, f.u, f, pendingStart(i), { pending: true }));
   }
 
+  // round 14: picks and slips of other people that have not started, on lines that are on the board (so Copy works on them)
+  const FUT = MAIN.filter(r => Date.parse(r.game_time) > Date.now() + 20 * 60e3);
+  const futRow = i => FUT[(i * 29 + 5) % FUT.length];
+  const livePick = (g, i, side = 'over') => {
+    const row = futRow(i), b = bestPrice(row.books, side), e = mkPick(FOLK.find(x => x.g === g).u, mkLeg(row, side, Date.parse(row.game_time)), { text: b ? b.txt : '-110', pay: b ? b.pay : 0.91 });
+    entries.push(e); return e;
+  };
+  const liveSlip = (g, rows) => { const e = mkSlip(FOLK.find(x => x.g === g).u, rows.map(i => mkLeg(futRow(i), 'over', Date.parse(futRow(i).game_time))), { mults: DEFAULT_MULTS }); entries.push(e); return e; };
+  const HELD = livePick('NK', 1);                        // the signed-in accounts start out holding this one (below)
+  livePick('NK', 2, 'under'); livePick('SM', 3); livePick('SM', 4); livePick('JO', 5); livePick('WC', 6); livePick('AB', 7); livePick('IT', 8);
+  liveSlip('SM', [10, 11]); liveSlip('AB', [12, 13, 14]); liveSlip('IT', [15, 16]);
+
   // finales: one for each past week, with everybody's guess; the current week's follows /__lb
   const NBA_LAST = ROWS.filter(r => r.sport === 'NBA').sort((a, b) => (a.game_time < b.game_time ? 1 : -1))[0];
   const PAST_GAMES = ['Denver Nuggets @ Boston Celtics', 'Phoenix Suns @ Toronto Raptors', 'Cleveland Cavaliers @ Utah Jazz'];
@@ -470,7 +482,7 @@ export function makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT }) {
     const P = [...players.values()], three = list => list.slice(0, 3);
     return {
       won: r2(won.reduce((a, e) => a + unitsOf(e), 0)),
-      wins: three(won.slice().sort((a, b) => unitsOf(b) - unitsOf(a) || byText(lastGame(b), lastGame(a)))).map(e => ({ ...entryOut(e), paid: e.kind === 'slip' ? e.mults[e.legs.filter(l => l.result === 'hit').length] : null })),
+      wins: three(won.slice().sort((a, b) => unitsOf(b) - unitsOf(a) || byText(lastGame(b), lastGame(a)))).map(e => ({ ...entryOut(e), copy: null, have: false, paid: e.kind === 'slip' ? e.mults[e.legs.filter(l => l.result === 'hit').length] : null })),
       players: three(P.filter(o => o.wins > 0).sort((a, b) => b.wins - a.wins || b.picks - a.picks || byText(a.player, b.player) || byText(a.sport, b.sport))).map(o => ({ player: o.player, sport: o.sport, team: o.team, wins: o.wins })),
       picked: three(P.slice().sort((a, b) => b.picks - a.picks || b.wins - a.wins || byText(a.player, b.player) || byText(a.sport, b.sport))).map(o => ({ player: o.player, sport: o.sport, team: o.team, picks: o.picks })),
       leagues: three([...leagues].map(([sport, wins]) => ({ sport, wins })).sort((a, b) => b.wins - a.wins || byText(a.sport, b.sport))),
@@ -496,12 +508,12 @@ export function makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT }) {
     for (let d = first; d <= t0; d = addDays(d, 1)) { bank += byDay.get(d) || 0; series.push([d, r2(bank)]); }
     const all = totals(mine), win = winners();
     const val = { wins: all.w, streak: bestRun, locks, ups: all.ups, slips: slipWins, bank: Math.max(0, all.net), days: win.days.get(u) || 0, weeks: win.weeks.get(u) || 0, graded: all.w + all.l + all.v };
-    const recent = [...mine].sort((a, b) => b.start - a.start || (a.id < b.id ? 1 : -1)).slice(0, 20).map(entryOut);
+    const recent = [...mine].sort((a, b) => b.start - a.start || (a.id < b.id ? 1 : -1)).slice(0, 20).map(e => ({ ...entryOut(e), ...offer(e, user) }));
     return { u, name: w.name, handle: w.handle, avatar: w.avatar, me: u === user,
       all, week: totals(mine.filter(e => e.day >= wk && e.day <= addDays(wk, 6))), day: totals(mine.filter(e => e.day === t0)), streak: { now: run, best: bestRun }, series,
       sports: [...bySport.values()].map(s => ({ sport: s.sport, net: r2(s.net), w: s.w, l: s.l })).sort((a, b) => (a.sport === 'Slips') - (b.sport === 'Slips') || a.sport.localeCompare(b.sport)),
       milestones: MILESTONES.map(([key, emoji, name, what, tiers]) => { const value = r2(val[key]), tier = tiers.filter(x => value >= x).length; return { key, emoji, name, what, value, tiers, tier, next: tier < tiers.length ? tiers[tier] : null }; }),
-      recent, top: topOf(mine) };
+      recent, social: socialOf(u, user), top: topOf(mine) };
   }
   // test helper: a person's raw entries (what the card is counted from), so the check can count them again by itself
   const rawOf = u => active().filter(e => e.u === u).map(e => ({ kind: e.kind, day: e.day, lk: e.lk, pay: e.kind === 'pick' ? e.pay : null, mults: e.kind === 'slip' ? e.mults : null, price: e.priceText, typed: !!e.typed,
@@ -552,6 +564,105 @@ export function makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT }) {
     return { q, total: sports.reduce((a, g) => a + g.n, 0), sports, games };
   }
 
+  // ---------- following and copying (contract section 10) ----------
+  // Who follows whom and which entries were copied by whom: made-up records worked out by a fixed hash, so the
+  // counters are counted from records and never typed in. The records live in memory like the rest of the mock.
+  const CAP = { follows: 500, picks: 1000 };
+  const follows = new Map();                                   // follower \0 followed -> order (the larger, the newer)
+  const copied = new Map();                                    // copier \0 owner \0 entry -> true (one per person per entry)
+  let fseq = 0;
+  const live = u => whoIs(u, 'http://x').known || entries.some(e => e.u === u);   // an account that still exists, or one with a card
+  const asSeen = FOLK.find(x => x.g === 'EF' && x.u === FOLK[4].u);              // Rowan Pike, who signs in through the made-up Discord
+  const SAGE = FOLK.find(x => x.g === 'SM');
+  const pct = k => strHash(k) % 100;
+  for (const a of FOLK) for (const b of FOLK) {
+    if (a === b || a.me || a === asSeen) continue;             // the two signed-in accounts follow one person each, set below
+    if (pct('fo:' + a.u + '>' + b.u) < (b === SAGE ? 75 : b.me || b === asSeen ? 45 : 35)) follows.set(a.u + '\0' + b.u, ++fseq);
+  }
+  for (const a of [FOLK.find(x => x.me), asSeen]) follows.set(a.u + '\0' + SAGE.u, ++fseq);
+  for (const f of FOLK) for (const e of entries) {
+    if (e.u !== f.u || e.slipId) continue;
+    for (const c of FOLK) if (c !== f && !c.me && c !== asSeen && pct('cp:' + c.u + '>' + e.id) < 6) copied.set(c.u + '\0' + f.u + '\0' + (e.kind === 'slip' ? 's:' + e.id : 'p:' + e.key), true);
+  }
+  const followersOf = u => [...follows].filter(([k]) => k.endsWith('\0' + u) && live(k.split('\0')[0])).sort((a, b) => b[1] - a[1]).map(([k]) => k.split('\0')[0]);
+  const followingOf = u => [...follows].filter(([k]) => k.startsWith(u + '\0') && live(k.split('\0')[1])).sort((a, b) => b[1] - a[1]).map(([k]) => k.split('\0')[1]);
+  const copiesOf = u => [...copied.keys()].filter(k => { const [c, o] = k.split('\0'); return o === u && c !== u && live(c); }).length;
+  const socialOf = (u, viewer) => ({ followers: followersOf(u).length, following: followingOf(u).length, copies: copiesOf(u), follows: u !== viewer && follows.has(viewer + '\0' + u) });
+  // the asker's own record of a prop: a starred pick, or one of the made-up picks on their card
+  const heldOf = (user, key) => picks.get(user)?.get(key) || entries.find(e => e.u === user && e.kind === 'pick' && e.key === key) || null;
+  const recordSize = user => new Set([...(picks.get(user)?.keys() || []), ...entries.filter(e => e.u === user && e.kind === 'pick').map(e => e.key)]).size;
+  // an entry on someone else's card that has not started: what to send to copy it, and whether the asker holds it already
+  function offer(e, viewer) {
+    if (e.u === viewer || !(e.start > now())) return { copy: null, have: false };
+    if (e.kind === 'slip') return { copy: { slip: e.id }, have: e.legs.every(l => !!heldOf(viewer, wkey(l))) };
+    const l = e.legs[0];
+    return { copy: { pick: { game: l.game, player: l.player, stat: l.stat, line: l.line, game_time: l.game_time } }, have: !!heldOf(viewer, e.key) };
+  }
+  function followRoute(user, b) {
+    if (!b || typeof b.on !== 'boolean') return { code: 400, body: { error: 'on' } };
+    const u = String(b.u || '').slice(0, 60);
+    if (u === user) return { code: 400, body: { error: 'self' } };
+    if (!u || !live(u)) return { code: 404, body: { error: 'not found' } };
+    const k = user + '\0' + u;
+    if (b.on) {
+      if (!follows.has(k)) {
+        if (followingOf(user).length >= CAP.follows) return { code: 409, body: { error: 'full' } };
+        follows.set(k, ++fseq);
+      }
+    } else follows.delete(k);
+    const s = socialOf(u, user);
+    return { code: 200, body: { ok: true, follows: s.follows, followers: s.followers } };
+  }
+  function followsRoute(user, q, o) {
+    const u = String(q.get('u') || user).slice(0, 60), kind = q.get('kind') === 'following' ? 'following' : 'followers';
+    if (u !== user && !live(u)) return { code: 404, body: { error: 'not found' } };
+    const people = (kind === 'followers' ? followersOf(u) : followingOf(u)).slice(0, 200).map(x => { const w = whoIs(x, o); return { u: x, name: w.name, avatar: w.avatar, me: x === user, follows: follows.has(user + '\0' + x) }; });
+    return { code: 200, body: { u, kind, people } };
+  }
+  function copyRoute(user, b) {
+    const u = String((b && b.u) || '').slice(0, 60);
+    if (u === user) return { code: 400, body: { error: 'self' } };
+    if (!b || !u) return { code: 404, body: { error: 'not found' } };
+    const asSlip = b.slip != null;
+    let legs, entry;
+    if (asSlip) {
+      const s = entries.find(e => e.kind === 'slip' && e.u === u && e.id === String(b.slip).slice(0, 40));
+      if (!s) return { code: 404, body: { error: 'not found' } };
+      legs = s.legs; entry = 's:' + s.id;
+    } else {
+      const k = wkey(b.pick && typeof b.pick === 'object' ? b.pick : {}), e = active().find(x => x.u === u && x.kind === 'pick' && x.key === k);
+      if (!e) return { code: 404, body: { error: 'not found' } };     // a leg of a slip is copied with its slip, not by itself
+      legs = [e.legs[0]]; entry = 'p:' + k;
+    }
+    if (legs.some(l => !(Date.parse(l.game_time) > now()))) return { code: 409, body: { error: 'started' } };
+    const plan = [];
+    for (const l of legs) {
+      const key = wkey(l), side = l.side === 'under' ? 'under' : 'over', mine = heldOf(user, key);
+      if (mine) {                                                    // held already: it can only join a copied slip, and only while it is free
+        if (!asSlip || !mine.counted || mine.slipId || mine.lk || mine.legs[0].side !== side) return { code: 409, body: { error: 'have' } };
+        plan.push({ key, held: true }); continue;
+      }
+      const row = ROW_BY_KEY.get(key);
+      if (!row) return { code: 409, body: { error: 'unlisted' } };
+      plan.push({ key, held: false, side, row, leg: l });
+    }
+    const fresh = plan.filter(x => !x.held);
+    if (fresh.length && recordSize(user) + fresh.length > CAP.picks) return { code: 409, body: { error: 'full' } };
+    const watch = D.stateOf(user).watch;
+    for (const x of fresh) { const l = x.leg; star(user, { game: l.game, player: l.player, stat: l.stat, line: l.line, game_time: l.game_time, sport: x.row.sport, team: x.row.team, books: x.row.books, side: x.side, on: true }, watch); }
+    if (asSlip) makeSlipOf(user, plan.map(x => heldOf(user, x.key)));
+    copied.set(user + '\0' + u + '\0' + entry, true);
+    return { code: 200, body: { ok: true, copies: copiesOf(u), added: fresh.length } };
+  }
+  // the signed-in accounts start out holding one pending pick of somebody else's, so "In My Picks" can be seen at once
+  // (the demo account through its My Picks; Rowan Pike, who signs in through the made-up Discord and keeps an empty My Picks, as an entry on his card)
+  { const l = HELD.legs[0], row = ROW_BY_KEY.get(HELD.key), b = bestPrice(row.books, l.side);
+    entries.push(mkPick(asSeen.u, mkLeg(row, l.side, Date.parse(row.game_time)), { text: b ? b.txt : '-110', pay: b ? b.pay : 0.91 })); }
+  if (demo) for (const holder of [FOLK.find(x => x.me).u]) {
+    const l = HELD.legs[0], row = ROW_BY_KEY.get(HELD.key);
+    star(holder, { game: l.game, player: l.player, stat: l.stat, line: l.line, game_time: l.game_time, sport: row.sport, team: row.team, books: row.books, side: l.side, on: true }, D.stateOf(holder).watch);
+  }
+
   // ---------- routes ----------
   const note = (res, text) => send(res, 200, { ok: true, note: text + ' (test helper)' });
   async function publicRoute(req, res, u) {
@@ -559,6 +670,8 @@ export function makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT }) {
     if (route === '/__lb') {
       if (['open', 'started', 'final', 'none'].includes(q.get('finale'))) { FIN.mode = q.get('finale'); FIN.t = FIN.mode === 'started' ? Date.now() - HOUR : FIN.mode === 'final' ? Date.now() - 4 * HOUR : null; }
       if (q.has('empty')) emptyBoards = q.get('empty') !== '0';
+      if (q.has('followcap')) CAP.follows = Number(q.get('followcap')) || 500;      // test helpers: lower the two limits of section 10 so 'full' can be reached
+      if (q.has('pickcap')) CAP.picks = Number(q.get('pickcap')) || 1000;
       note(res, `the finale is ${FIN.mode}; the boards are ${emptyBoards ? 'empty' : 'back'}`); return true;
     }
     if (route === '/__lb/entries') { send(res, 200, rawOf(String(q.get('u') || ''))); return true; }
@@ -582,6 +695,9 @@ export function makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT }) {
     if (route === '/api/lb/slip' && post) return reply(makeSlip(user, await readBody(req)));
     if (route === '/api/lb/slip/break' && post) return reply(breakRoute(user, await readBody(req)));
     if (route === '/api/lb/lock' && post) return reply(lockRoute(user, await readBody(req)));
+    if (route === '/api/lb/follow' && post) return reply(followRoute(user, await readBody(req)));
+    if (route === '/api/lb/follows' && get) return reply(followsRoute(user, q, o));
+    if (route === '/api/lb/copy' && post) return reply(copyRoute(user, await readBody(req)));
     if (route === '/api/lb/guess' && post) return reply(guessRoute(user, await readBody(req)));
     if (route === '/api/admin/lb' && (get || post)) {
       if (!D.isAdmin(user)) return reply({ code: 403, body: { error: 'admin only' } });

@@ -374,6 +374,23 @@ final class API {
 
     func lbProfile(_ u: String) async throws -> LBProfile { try await get("api/lb/profile", [("u", u)]) }
 
+    /// Round 14: follow or stop following a person. Answers whether the asker now follows them and their new followers.
+    func lbFollow(_ u: String, on: Bool) async throws -> LBFollowAnswer {
+        try decode(try await post("api/lb/follow", ["u": u, "on": on]))
+    }
+
+    /// The people who follow `u`, or whom `u` follows (`kind` is "followers" or "following").
+    func lbFollows(_ u: String, kind: String) async throws -> LBFollowList {
+        try await get("api/lb/follows", [("u", u), ("kind", kind)])
+    }
+
+    /// Copies one entry of `owner`'s card into the asker's own picks.
+    func lbCopy(owner: String, ref: LBCopyRef) async throws -> LBCopyAnswer {
+        var body = ref.body
+        body["u"] = owner
+        return try decode(try await post("api/lb/copy", body))
+    }
+
     private static func pickKey(_ p: Prop) -> [String: Any] {
         ["game": p.game, "player": p.player, "stat": p.stat, "line": p.line.map { $0 as Any } ?? NSNull(), "game_time": p.gameTimeRaw]
     }

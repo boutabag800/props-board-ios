@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Self-check for the made-up leaderboard (leaderboard.mjs): starts the mock server on a spare port, walks every
-// route and error code of props-board-site/tests/leaderboard_contract.md (sections 1 to 7), prints one line per
+// route and error code of props-board-site/tests/leaderboard_contract.md (sections 1 to 7 and 10), prints one line per
 // check and a pass/fail count, stops the server and exits non-zero on any failure.
 //   node MockServer/leaderboard_check.mjs
 // The seed logins are read from seed.json here and are never printed.
@@ -75,7 +75,8 @@ const MILESTONES = [
 ];
 const ROW_KEYS = ['rank', 'u', 'name', 'avatar', 'me', 'net', 'roi', 'risked', 'w', 'l', 'v', 'pending', 'best', 'ups', 'lock', 'guess'];
 const TOTAL_KEYS = ['net', 'roi', 'risked', 'w', 'l', 'v', 'pending', 'best', 'ups'];
-const ENTRY_KEYS = ['kind', 'day', 'state', 'units', 'lk', 'price', 'typed', 'legs'];
+const ENTRY_KEYS = ['kind', 'day', 'state', 'units', 'lk', 'price', 'typed', 'legs', 'copy', 'have'];
+const SOCIAL_KEYS = ['followers', 'following', 'copies', 'follows'];
 
 try {
   const anon = new Jar(), ME = await login(SEED.username, SEED.password), OT = await login(SEED.others[0].username, SEED.others[0].password);
@@ -371,7 +372,7 @@ try {
   const prof = async u => (await get(ME, '/api/lb/profile?u=' + encodeURIComponent(u))).json;
   const who = n => all.rows.find(x => x.name === n).u;
   const sage = await prof(who('Sage Marlow'));
-  check('profile: exact keys, name, @handle, picture, not me', exact(sage, ['u', 'name', 'handle', 'avatar', 'me', 'all', 'week', 'day', 'streak', 'series', 'sports', 'milestones', 'recent', 'top']) && sage.name === 'Sage Marlow' && sage.handle === '@sagemarlow' && /__img\/avatar-1\.png$/.test(sage.avatar) && sage.me === false);
+  check('profile: exact keys, name, @handle, picture, not me', exact(sage, ['u', 'name', 'handle', 'avatar', 'me', 'all', 'week', 'day', 'streak', 'series', 'sports', 'milestones', 'recent', 'social', 'top']) && sage.name === 'Sage Marlow' && sage.handle === '@sagemarlow' && /__img\/avatar-1\.png$/.test(sage.avatar) && sage.me === false);
   check('profile: all, week and day have the nine total fields', [sage.all, sage.week, sage.day].every(t => exact(t, TOTAL_KEYS)));
   check('profile: a streak (now, best), best at least now', exact(sage.streak, ['now', 'best']) && sage.streak.best >= sage.streak.now && sage.streak.now >= 0);
   check('profile: the bankroll series is 30 days, one point a day ending today, and ends on the all-time units', sage.series.length === 30 && sage.series[29][0] === TODAY() && sage.series[0][0] === addDays(TODAY(), -29) && sage.series.every((p, i) => !i || p[0] === addDays(sage.series[i - 1][0], 1)) && sage.series[29][1] === sage.all.net);
@@ -537,6 +538,160 @@ try {
   const multi = ['er', 'an', 'ar', 'al', 'on'].map(q => expect(q)).find(w => w.length >= 3);
   check('search: a name part found in several sports is broken down by sport, each with its own count', !!multi && multi.length >= 3 && new Set(multi.map(w => w.sport)).size === multi.length);
   check('search: every sport of the board with a player can be found (soccer and college too)', sportsMeta.every(s => { const n = roster.find(x => x[0] === s); return n && expect(n[1]).some(w => w.sport === s); }));
+
+  // ---------- 10. Follow and Copy (round 14) ----------
+  await get(anon, '/__clock?hours=0');                      // the clock section above left it 40 hours ahead
+  await get(anon, '/__lb?followcap=500&pickcap=1000');
+  const ID = n => who(n), meId = (await get(ME, '/api/me')).json.user;
+  const allMain = [];
+  for (const sp of (await get(ME, '/api/meta')).json.sports) for (let off = 0; ; off += 500) { const rows = (await get(ME, `/api/props?sport=${sp}&alt=main&limit=500&offset=${off}`)).json.rows; allMain.push(...rows); if (rows.length < 500) break; }
+  const onBoard = new Set(allMain.map(keyOf));
+  const rowFor = l => allMain.find(x => x.player === l.player && x.stat === l.stat && x.line === l.line && Date.parse(x.game_time) > Date.now());
+  const social = async (u, jar = ME) => (await get(jar, '/api/lb/profile?u=' + encodeURIComponent(u))).json.social;
+  const cardOf = async (u, jar = ME) => (await get(jar, '/api/lb/profile?u=' + encodeURIComponent(u))).json;
+  const listOf = async (q, jar = ME) => get(jar, '/api/lb/follows' + q);
+  const rec = async u => (await cardOf(u)).recent;
+  const copyable = es => es.filter(e => e.copy);
+  const picksKey = e => keyOf(e.copy.pick);
+  const sageId = ID('Sage Marlow'), novaId = ID('Nova Kessler'), alexId = ID('Alex Rivera'), indId = ID('Indigo Thorne'), julesId = ID('Jules Okafor'), rileyId = ID('Riley Brooks'), wrenId = ID('Wren Calloway'), emberId = ID('Ember Quill'), casId = ID('Cass Whitfield');
+  const nItems = async () => (await itemsOf()).length;
+
+  // the counters on a card, and the lists they count
+  const cards2 = [];
+  for (const x of all.rows) cards2.push(await cardOf(x.u));
+  check('social: every card has followers, following, copies and follows (whole numbers and a boolean)', cards2.every(c => exact(c.social, SOCIAL_KEYS) && ['followers', 'following', 'copies'].every(k => Number.isInteger(c.social[k]) && c.social[k] >= 0) && typeof c.social.follows === 'boolean'));
+  let lensOk = true;
+  for (const c of cards2) { const a = (await listOf(`?u=${encodeURIComponent(c.u)}&kind=followers`)).json.people.length, b = (await listOf(`?u=${encodeURIComponent(c.u)}&kind=following`)).json.people.length; if (a !== c.social.followers || b !== c.social.following) lensOk = false; }
+  check('social: each number is what its list holds (followers and following, for every person on the board)', lensOk);
+  check('social: the made-up people have followers, following and copies (counted from records, not typed in): at least 8 people with followers, one with 10 or more, and at least 5 with copies', cards2.filter(c => c.social.followers > 0).length >= 8 && cards2.some(c => c.social.followers >= 10) && cards2.filter(c => c.social.copies > 0).length >= 5);
+  check('social: a card of your own account has follows false, and nothing on it can be copied (copy null, have false), nor on Top Wins', (() => { const m = cards2.find(c => c.me); return m && m.social.follows === false && m.recent.every(e => e.copy === null && e.have === false) && m.top.wins.every(e => e.copy === null && e.have === false); })());
+  check('social: on Top Wins every entry has copy null and have false, on every card', cards2.every(c => c.top.wins.every(e => e.copy === null && e.have === false)));
+  const others = cards2.filter(c => !c.me);
+  check('copy: on someone else\'s card an entry carries copy only while it is pending; a pick\'s copy is {pick:{game, player, stat, line, game_time}}, a slip\'s is {slip: id}; have is false where copy is null', others.every(c => c.recent.every(e => (e.copy === null ? e.have === false : e.state === 'pending' && typeof e.have === 'boolean' && (e.kind === 'pick' ? exact(e.copy, ['pick']) && exact(e.copy.pick, ['game', 'player', 'stat', 'line', 'game_time']) : exact(e.copy, ['slip']) && typeof e.copy.slip === 'string' && e.copy.slip.length > 0)))));
+  check('copy: several people have a pending pick that can be copied and at least one has a pending slip that can be copied (on lines that are on the board)', others.filter(c => c.recent.some(e => e.copy && e.kind === 'pick' && onBoard.has(picksKey(e)))).length >= 4 && others.some(c => c.recent.some(e => e.copy && e.kind === 'slip')));
+  check('copy: an entry that has started has copy null (a graded one, for example)', others.every(c => c.recent.filter(e => e.state !== 'pending').every(e => e.copy === null)));
+
+  // the signed-in account starts out following one person and holding one pending pick of another
+  let l1 = (await listOf('?kind=following')).json;
+  check('lists: the demo account follows one person (Sage Marlow) and the list says so (me false, follows true)', l1.u === meId && l1.kind === 'following' && l1.people.length === 1 && l1.people[0].u === sageId && l1.people[0].me === false && l1.people[0].follows === true);
+  const sage0 = await social(sageId);
+  check('lists: Sage Marlow\'s card says follows true for this account and counts it among followers (its own row: me true, follows false)', sage0.follows === true && (await listOf(`?u=${encodeURIComponent(sageId)}&kind=followers`)).json.people.some(x => x.u === meId && x.me === true && x.follows === false));
+  const novaRecent = await rec(novaId), heldE = novaRecent.find(e => e.copy && e.kind === 'pick' && e.have === true);
+  check('copy: the demo account already holds one of Nova Kessler\'s pending picks (have true) and the same card has others it does not hold (have false)', !!heldE && novaRecent.some(e => e.copy && e.have === false));
+  l1 = (await listOf('')).json;
+  const l2 = (await listOf('?kind=sideways')).json;
+  check('lists: default is the asker\'s own followers; an unknown kind reads as followers', l1.u === meId && l1.kind === 'followers' && l2.kind === 'followers' && same(l1.people, l2.people) && exact(l1, ['u', 'kind', 'people']) && l1.people.every(x => exact(x, ['u', 'name', 'avatar', 'me', 'follows'])));
+  check('lists: an unknown person is 404 not found; your own lists are readable; so is anyone\'s', err(await listOf('?u=nobody-here&kind=followers'), 404, 'not found') && (await listOf(`?u=${encodeURIComponent(sageId)}&kind=following`)).status === 200 && (await listOf(`?u=${encodeURIComponent(meId)}&kind=followers`)).status === 200);
+  check('lists: no session is 401', (await get(anon, '/api/lb/follows')).status === 401 && (await post(anon, '/api/lb/follow', { u: sageId, on: true })).status === 401 && (await post(anon, '/api/lb/copy', { u: sageId, slip: 'x' })).status === 401);
+
+  // following: every rule and error code
+  for (const bad of [{ u: rileyId }, { u: rileyId, on: 'true' }, { u: rileyId, on: 1 }, { u: rileyId, on: null }]) check(`follow: on must be true or false (${JSON.stringify(bad.on === undefined ? 'missing' : bad.on)}): 400 on`, err(await post(ME, '/api/lb/follow', bad), 400, 'on'));
+  check('follow: your own account is 400 self (checked after on)', err(await post(ME, '/api/lb/follow', { u: meId, on: true }), 400, 'self') && err(await post(ME, '/api/lb/follow', { u: meId, on: false }), 400, 'self'));
+  check('follow: an account whose card would not open is 404 not found (unknown, empty)', err(await post(ME, '/api/lb/follow', { u: 'nobody-here', on: true }), 404, 'not found') && err(await post(ME, '/api/lb/follow', { on: true }), 404, 'not found'));
+  const riley0 = await social(rileyId);
+  r = await post(ME, '/api/lb/follow', { u: rileyId, on: true });
+  check('follow: {ok, follows true, followers} with the person\'s new number', r.status === 200 && exact(r.json, ['ok', 'follows', 'followers']) && r.json.ok === true && r.json.follows === true && r.json.followers === riley0.followers + 1);
+  const riley1 = await social(rileyId);
+  check('follow: the card agrees (follows true, followers + 1), and following goes up by one on your own card', riley1.follows === true && riley1.followers === riley0.followers + 1 && (await social(meId)).following === 2);
+  r = await post(ME, '/api/lb/follow', { u: rileyId, on: true });
+  check('follow: following twice is following once', r.status === 200 && r.json.followers === riley0.followers + 1 && (await social(meId)).following === 2);
+  r = await post(ME, '/api/lb/follow', { u: alexId, on: true });
+  l1 = (await listOf('?kind=following')).json;
+  check('lists: following, newest first (Alex, then Riley, then Sage), with follows true on every row', same(l1.people.map(x => x.u), [alexId, rileyId, sageId]) && l1.people.every(x => x.follows === true && x.me === false));
+  r = await post(ME, '/api/lb/follow', { u: rileyId, on: false });
+  check('follow: un-following answers follows false and followers back to what it was', r.status === 200 && r.json.follows === false && r.json.followers === riley0.followers && (await social(rileyId)).follows === false);
+  r = await post(ME, '/api/lb/follow', { u: rileyId, on: false });
+  check('follow: un-following twice is fine and changes nothing', r.status === 200 && r.json.follows === false && r.json.followers === riley0.followers);
+  await post(ME, '/api/lb/follow', { u: alexId, on: false });
+  check('follow: back to following just Sage (the lists are drawn from the records)', same((await listOf('?kind=following')).json.people.map(x => x.u), [sageId]));
+  // the same person seen by someone else: follows and me are per asker
+  const sageFol = (await listOf(`?u=${encodeURIComponent(sageId)}&kind=followers`, OT)).json.people;
+  check('lists: follows and me are the asker\'s own marks (another account sees this account\'s row with me false, follows false)', sageFol.some(x => x.u === meId && x.me === false && x.follows === false) && (await social(sageId, OT)).follows === false);
+  const otMe = (await get(OT, '/api/me')).json.user;
+  r = await post(OT, '/api/lb/follow', { u: sageId, on: true });
+  const sageFol2 = (await listOf(`?u=${encodeURIComponent(sageId)}&kind=followers`, OT)).json.people;
+  check('lists: a new follower comes first (newest first) with me true and follows false (your own row)', sageFol2[0].u === otMe && sageFol2[0].me === true && sageFol2[0].follows === false && r.json.followers === sageFol.length + 1);
+  await post(OT, '/api/lb/follow', { u: sageId, on: false });
+  // the limit (lowered by the test helper so it can be reached)
+  await get(anon, '/__lb?followcap=1');
+  await post(OT, '/api/lb/follow', { u: rileyId, on: true });
+  check('follow: at the limit a new person is 409 full and nothing changes', err(await post(OT, '/api/lb/follow', { u: alexId, on: true }), 409, 'full') && (await social(alexId, OT)).follows === false);
+  check('follow: at the limit, following someone already followed is still fine, and un-following is too', (await post(OT, '/api/lb/follow', { u: rileyId, on: true })).status === 200 && (await post(OT, '/api/lb/follow', { u: rileyId, on: false })).status === 200 && (await post(OT, '/api/lb/follow', { u: alexId, on: true })).status === 200);
+  await post(OT, '/api/lb/follow', { u: alexId, on: false });
+  await get(anon, '/__lb?followcap=500');
+
+  // copying a pick
+  const sageR = await rec(sageId), candidates = copyable(sageR).filter(e => e.kind === 'pick' && !e.have && onBoard.has(picksKey(e)));
+  const P1 = candidates[0], P2 = candidates[1];
+  check('copy: Sage Marlow has two pending picks on the board that this account does not hold', !!P1 && !!P2);
+  const n0 = await nItems(), cp0 = (await social(sageId)).copies;
+  r = await post(ME, '/api/lb/copy', { u: sageId, pick: P1.copy.pick });
+  check('copy: a pick answers {ok, copies, added: 1} with the owner\'s new number', r.status === 200 && exact(r.json, ['ok', 'copies', 'added']) && r.json.ok === true && r.json.added === 1 && r.json.copies === cp0 + 1);
+  const mineP1 = (await itemsOf()).find(x => keyOf(x) === picksKey(P1));
+  check('copy: it is now one of the account\'s own counted picks on the same side, at a board price, not typed, no lock, no slip', !!mineP1 && (await nItems()) === n0 + 1 && mineP1.counted === true && mineP1.side === P1.legs[0].side && /^(DK|FD|MGM|CZR|ESPN) [+-]\d+$/.test(mineP1.price) && mineP1.typed === false && mineP1.lk === null && mineP1.slip === null);
+  check('copy: the card now has have true on that entry and the Copies number moved', (await rec(sageId)).find(e => e.copy && e.kind === 'pick' && picksKey(e) === picksKey(P1)).have === true && (await social(sageId)).copies === cp0 + 1);
+  r = await post(ME, '/api/lb/copy', { u: sageId, pick: P1.copy.pick });
+  check('copy: the same pick again is 409 have, and nothing changes', err(r, 409, 'have') && (await nItems()) === n0 + 1 && (await social(sageId)).copies === cp0 + 1);
+  await post(ME, '/api/watchlist', { ...ref(P1.copy.pick), on: false });
+  r = await post(ME, '/api/lb/copy', { u: sageId, pick: P1.copy.pick });
+  check('copy: after removing it, copying again works but is not counted twice (one copy per person per entry)', r.status === 200 && r.json.added === 1 && r.json.copies === cp0 + 1 && (await social(sageId)).copies === cp0 + 1);
+  r = await post(OT, '/api/lb/copy', { u: sageId, pick: P1.copy.pick });
+  check('copy: another person copying the same pick counts too (their own copy)', r.status === 200 && r.json.copies === cp0 + 2);
+  // have on the other side
+  const otherSide = P2.legs[0].side === 'over' ? 'under' : 'over', rowP2 = allMain.find(x => keyOf(x) === picksKey(P2));
+  await post(ME, '/api/watchlist', { ...ref(P2.copy.pick), sport: rowP2.sport, team: rowP2.team, books: rowP2.books, side: otherSide, on: true });
+  check('copy: holding the same prop on the other side counts as holding it (card shows have true)', (await rec(sageId)).find(e => e.copy && e.kind === 'pick' && picksKey(e) === picksKey(P2)).have === true);
+  const nBefore = await nItems(), cpBefore = (await social(sageId)).copies;
+  check('copy: ...and copying it is 409 have, with nothing written', err(await post(ME, '/api/lb/copy', { u: sageId, pick: P2.copy.pick }), 409, 'have') && (await nItems()) === nBefore && (await social(sageId)).copies === cpBefore);
+  // the other errors
+  const mineEntry = { game: 'x', player: 'x', stat: 'x', line: 1, game_time: new Date().toISOString() };
+  check('copy: your own account is 400 self (checked first)', err(await post(ME, '/api/lb/copy', { u: meId, pick: P2.copy.pick }), 400, 'self') && err(await post(ME, '/api/lb/copy', { u: meId, slip: 'x' }), 400, 'self'));
+  check('copy: no such pick of that person, an unknown person, a missing person, an empty body and an unknown slip are all 404 not found', (await Promise.all([{ u: sageId, pick: { ...P2.copy.pick, line: 999 } }, { u: sageId, pick: mineEntry }, { u: sageId }, { u: 'nobody-here', pick: P2.copy.pick }, { pick: P2.copy.pick }, {}, { u: sageId, slip: 'zz-not-a-slip' }, { u: sageId, pick: 'text' }].map(b => post(ME, '/api/lb/copy', b)))).every(x => err(x, 404, 'not found')));
+  check('copy: a pick of one person sent with another person\'s id is 404 (it is looked up among that person\'s own picks)', err(await post(ME, '/api/lb/copy', { u: novaId, pick: P2.copy.pick }), 404, 'not found'));
+  // a slip leg cannot be copied by itself: the demo account's own slip legs belong to a slip, so use OT copying them from the demo account
+  const meSlip = (await get(ME, '/api/lb/me')).json.slips.find(x => x.canBreak);
+  const leg0 = meSlip && (await itemsOf()).find(x => x.slip === meSlip.id);
+  check('copy: one leg of a slip cannot be copied by itself (404 not found)', !!leg0 && err(await post(OT, '/api/lb/copy', { u: meId, pick: ref(leg0) }), 404, 'not found'));
+  // not on the board any more
+  const unl = others.flatMap(c => c.recent.filter(e => e.copy && e.kind === 'pick' && !e.have && !onBoard.has(picksKey(e))).map(e => ({ e, u: c.u })))[0];
+  const nU = await nItems();
+  check('copy: a pending pick whose line is no longer on the board is 409 unlisted, with nothing written', !!unl && err(await post(ME, '/api/lb/copy', { u: unl.u, pick: unl.e.copy.pick }), 409, 'unlisted') && (await nItems()) === nU);
+  await get(anon, '/__lb?pickcap=1');
+  const P3o = others.filter(c => c.u !== sageId).flatMap(c => c.recent.filter(e => e.copy && e.kind === 'pick' && !e.have && onBoard.has(picksKey(e))).map(e => ({ e, u: c.u })))[0], P3 = P3o && P3o.e;
+  check('copy: a record that would pass the limit is 409 full, with nothing written', !!P3 && err(await post(ME, '/api/lb/copy', { u: P3o.u, pick: P3.copy.pick }), 409, 'full') && (await nItems()) === nU);
+  await get(anon, '/__lb?pickcap=1000');
+
+  // copying a slip
+  const sageSlips = copyable(await rec(sageId)).filter(e => e.kind === 'slip'), indSlips = copyable(await rec(indId)).filter(e => e.kind === 'slip'), alexSlips = copyable(await rec(rileyId)).filter(e => e.kind === 'slip');
+  check('copy: Sage Marlow, Indigo Thorne and Riley Brooks each have a pending slip to copy (2, 2 and 3 picks)', sageSlips[0] && indSlips[0] && alexSlips[0] && [sageSlips[0].legs.length, indSlips[0].legs.length, alexSlips[0].legs.length].join() === '2,2,3' && sageSlips[0].have === false);
+  const sSlip = sageSlips[0], slipCp0 = (await social(sageId)).copies, nS = await nItems();
+  r = await post(ME, '/api/lb/copy', { u: sageId, slip: sSlip.copy.slip });
+  const mine1 = (await get(ME, '/api/lb/me')).json, newSlip = mine1.slips.find(x => x.legs.length === 2 && !slipLegs0.some(q => q.slip === x.id) && x.state === 'pending' && x.legs.every(l => sSlip.legs.some(q => q.player === l.player && q.stat === l.stat && q.line === l.line)));
+  check('copy: a slip answers {ok, copies, added: 2} and the account has one new slip of those two props, on the same sides, at the payout in force', r.status === 200 && r.json.added === 2 && r.json.copies === slipCp0 + 1 && (await nItems()) === nS + 2 && !!newSlip && newSlip.mult === mine1.mults[2] && newSlip.lk === null && newSlip.legs.every(l => sSlip.legs.find(q => q.player === l.player).side === l.side));
+  check('copy: the card says have true for that slip; copying it again is 409 have (its picks are held, in a slip)', (await rec(sageId)).find(e => e.copy && e.copy.slip === sSlip.copy.slip).have === true && err(await post(ME, '/api/lb/copy', { u: sageId, slip: sSlip.copy.slip }), 409, 'have'));
+  // payouts in force at that moment
+  const keep = (await get(ME, '/api/admin/lb')).json.mults;
+  await post(ME, '/api/admin/lb', { mults: { ...keep, 2: 4 } });
+  r = await post(ME, '/api/lb/copy', { u: indId, slip: indSlips[0].copy.slip });
+  const mine2 = (await get(ME, '/api/lb/me')).json;
+  check('copy: a copied slip pays what the slip payouts say at that moment (2 picks at 4x)', r.status === 200 && r.json.added === 2 && mine2.slips.some(x => x.legs.length === 2 && x.mult === 4 && x.legs.every(l => indSlips[0].legs.some(q => q.player === l.player))));
+  await post(ME, '/api/admin/lb', { mults: keep });
+  // a held free pick joins the slip; a held pick on the other side or inside a slip refuses it
+  const aSlip = alexSlips[0], aRows = aSlip.legs.map(rowFor);
+  check('copy: the rows behind Riley Brooks\'s slip are on the board', aRows.every(Boolean));
+  await post(ME, '/api/watchlist', { ...ref(aRows[0]), sport: aRows[0].sport, team: aRows[0].team, books: aRows[0].books, side: 'over', on: true });
+  const nA = await nItems(), cpA = (await social(rileyId)).copies;
+  r = await post(ME, '/api/lb/copy', { u: rileyId, slip: aSlip.copy.slip });
+  const mine3 = (await get(ME, '/api/lb/me')).json;
+  check('copy: a pick already held (free, same side) joins the copied slip: added counts only the new picks (2 of 3) and the slip has 3 legs', r.status === 200 && r.json.added === 2 && r.json.copies === cpA + 1 && (await nItems()) === nA + 2 && mine3.slips.some(x => x.legs.length === 3 && x.legs.some(l => l.player === aRows[0].player)));
+
+  // started: the mock's clock moves past the games
+  const startedRef = P2.copy.pick, startedOwner = sageId;
+  await get(anon, '/__clock?hours=40');
+  const nSt = await nItems();
+  check('copy: after the game has started a pick is 409 started, and so is a slip (any of its games), with nothing written', err(await post(ME, '/api/lb/copy', { u: startedOwner, pick: startedRef }), 409, 'started') && err(await post(OT, '/api/lb/copy', { u: ID('Indigo Thorne'), slip: indSlips[0].copy.slip }), 409, 'started') && (await nItems()) === nSt);
+  check('copy: after the games have started nothing on a card carries copy any more', (await rec(sageId)).every(e => e.copy === null && e.have === false));
+  await get(anon, '/__clock?hours=0');
 
   // ---------- the old routes still answer as before ----------
   check('existing routes: board, players, presets, meta and chat state are unchanged', (await get(ME, '/api/props?limit=3')).json.rows.length === 3 && (await get(ME, '/api/presets')).status === 200 && (await get(ME, '/api/meta')).status === 200 && (await get(ME, '/api/me')).json.admin === true);

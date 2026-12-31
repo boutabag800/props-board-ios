@@ -73,6 +73,31 @@ enum LB {
         }
     }
 
+    /// Follow: the sentence for a refused or failed request (round 14, contract section 10).
+    static func followSentence(_ error: Error) -> String {
+        if case APIError.http(_, let code?) = error, code == "full" { return "You are following 500 people, which is the most." }
+        return "That did not work. Try again."
+    }
+
+    /// Copy: the sentence for a refused or failed request. `slip` is true when a slip was being copied.
+    static func copySentence(_ error: Error, slip: Bool) -> String {
+        guard case APIError.http(_, let code?) = error else { return "That did not work. Try again." }
+        switch code {
+        case "started": return "Too late to copy: the game has started."
+        case "unlisted": return "This line is no longer on the board."
+        case "have": return slip ? "One of these picks is already in your picks in a way that cannot join a slip."
+                                 : "You already have this pick in My Picks."
+        case "full": return "Your record is full (1,000 picks)."
+        default: return "That did not work. Try again."
+        }
+    }
+
+    /// After these answers the card is asked for again, so a button that should go does.
+    static func copyRefreshes(_ error: Error) -> Bool {
+        if case APIError.http(_, let code?) = error { return ["started", "unlisted", "have"].contains(code) }
+        return false
+    }
+
     /// The sentence for a refused un-star or re-star.
     static let lockedIn = "This pick is locked in. Its game has started."
 
@@ -353,6 +378,10 @@ struct LBEntry: Decodable, Identifiable, Hashable {
     let legs: [LBLeg]
     /// Top Wins only: the multiple a slip actually paid (nil for a pick, and for every entry under Recent)
     let paid: Double?
+    /// Round 14: what to send to copy this entry (a pending entry on someone else's card), nil when it cannot be copied
+    let copy: LBCopyRef?
+    /// the viewer already holds it (only meaningful while `copy` is set); the card marks it "In My Picks"
+    var have: Bool
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
@@ -365,10 +394,124 @@ struct LBEntry: Decodable, Identifiable, Hashable {
         typed = c.flag("typed")
         legs = c.arr("legs")
         paid = c.num("paid")
+        copy = c.obj("copy")
+        have = copy != nil && c.flag("have")
     }
 
     static func == (a: LBEntry, b: LBEntry) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
+}
+
+/// What copies an entry: one pick (its prop, as the server named it) or a slip (its id).
+struct LBCopyRef: Decodable, Hashable {
+    struct Pick: Hashable {
+        let game: String
+        let player: String
+        let stat: String
+        let line: Double?
+        let gameTime: String
+    }
+    let pick: Pick?
+    let slip: String?
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        if let k = try? c.nestedContainer(keyedBy: AnyKey.self, forKey: AnyKey("pick")) {
+            let player = k.str("player") ?? "", stat = k.str("stat") ?? ""
+            guard !player.isEmpty, !stat.isEmpty else { throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "no pick")) }
+            pick = Pick(game: k.str("game") ?? "", player: player, stat: stat, line: k.num("line"), gameTime: k.str("game_time") ?? "")
+            slip = nil
+        } else if let id = c.str("slip"), !id.isEmpty {
+            pick = nil
+            slip = id
+        } else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "no copy"))
+        }
+    }
+
+    /// the body of POST /api/lb/copy, besides the owner
+    var body: [String: Any] {
+        if let slip { return ["slip": slip] }
+        guard let p = pick else { return [:] }
+        return ["pick": ["game": p.game, "player": p.player, "stat": p.stat, "line": p.line.map { $0 as Any } ?? NSNull(), "game_time": p.gameTime] as [String: Any]]
+    }
+}
+
+/// Round 14: the three counters on a person's card, and whether the viewer follows them.
+struct LBSocial: Decodable, Equatable {
+    var followers: Int
+    var following: Int
+    var copies: Int
+    var follows: Bool
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        followers = max(Int(c.num("followers") ?? 0), 0)
+        following = max(Int(c.num("following") ?? 0), 0)
+        copies = max(Int(c.num("copies") ?? 0), 0)
+        follows = c.flag("follows")
+    }
+}
+
+/// One row of a followers or following list.
+struct LBFollowPerson: Decodable, Identifiable, Hashable {
+    let u: String
+    let name: String
+    let avatar: URL?
+    let me: Bool
+    var follows: Bool
+    var id: String { u }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        u = c.str("u") ?? ""
+        name = c.str("name") ?? "Player"
+        avatar = Safe.webURL(c.str("avatar"))
+        me = c.flag("me")
+        follows = c.flag("follows")
+    }
+
+    var person: LBPerson { LBPerson(id: u, name: name, avatar: avatar) }
+}
+
+struct LBFollowList: Decodable {
+    let people: [LBFollowPerson]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        people = (c.arr("people") as [LBFollowPerson]).filter { !$0.u.isEmpty }
+    }
+}
+
+/// What following answers: whether the asker now follows that person, and that person's new number of followers.
+struct LBFollowAnswer: Decodable {
+    let follows: Bool
+    let followers: Int
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        follows = c.flag("follows")
+        followers = max(Int(c.num("followers") ?? 0), 0)
+    }
+}
+
+/// What copying answers: the owner's new number of copies.
+struct LBCopyAnswer: Decodable {
+    let copies: Int?
+    let added: Int
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        copies = c.num("copies").map { max(Int($0), 0) }
+        added = Int(c.num("added") ?? 0)
+    }
+}
+
+/// Which list a pushed screen shows: who follows a person, or whom they follow.
+struct LBFollowRoute: Hashable {
+    let person: LBPerson
+    /// "followers" or "following"
+    let kind: String
 }
 
 /// A player in Top Winning Players (`count` is his wins) or Most Picked Players (`count` is his picks).
@@ -452,7 +595,9 @@ struct LBProfile: Decodable {
     let series: [LBPoint]
     let sports: [LBSport]
     let milestones: [LBMilestone]
-    let recent: [LBEntry]
+    var recent: [LBEntry]
+    /// nil from a server that does not send it (before round 14): then neither the Follow button nor the counters show
+    var social: LBSocial?
     /// nil from a server that does not send it: the card is then drawn as it was
     let top: LBTop?
 
@@ -473,6 +618,7 @@ struct LBProfile: Decodable {
         sports = c.arr("sports")
         milestones = c.arr("milestones")
         recent = c.arr("recent")
+        social = c.obj("social")
         top = c.obj("top")
     }
 }

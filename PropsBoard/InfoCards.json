@@ -1013,6 +1013,10 @@
         {
           "h": "Top Players, Leagues And Teams",
           "t": "Top Winning Players and Top Winning Leagues count wins. A winning pick counts for its player and its league. A winning slip counts once for each player in it who hit, and once for each league among them. Most Picked Players and Most Picked Teams count every pick on the leaderboard, whatever its result, including picks still waiting on their game."
+        },
+        {
+          "h": "Follow And Copy",
+          "t": "Follow a person from their card to keep them on your Following list. Anyone on the leaderboard can see who follows whom. Copy takes a pick or a slip of theirs that has not started and adds it to your own picks, on the same side, at the board's best price at that moment; from then on it is yours and counts like any pick you starred. Copies is how many times other people copied that person's picks."
         }
       ]
     },

@@ -186,6 +186,7 @@ struct MyPicksView: View {
                 DetailView(row: p, side: board.pickSide(p), siblings: model.rows.filter { $0.player == p.player && $0.game == p.game })
             }
             .navigationDestination(for: LBPerson.self) { LBProfileView(person: $0) }
+            .navigationDestination(for: LBFollowRoute.self) { LBFollowsView(route: $0) }
             .task(id: board.watch.count) {
                 await model.load()
                 picks.keepOnly(board.watch)
