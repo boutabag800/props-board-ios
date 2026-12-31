@@ -467,7 +467,7 @@ const metaDay = meta => {                                          // "12/27|vs|
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 };
 const gameApi = makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNameOnce, norm });   // /api/game: see game.mjs
-const gameLogApi = makeGameLogApi({ PLAYERS, getShort: () => shortSeason });   // /api/gamelog and basketball minutes in /api/detail: see gamelog.mjs
+const gameLogApi = makeGameLogApi({ PLAYERS, rng, normal, getShort: () => shortSeason });   // /api/gamelog and basketball minutes, turnovers and fouls in /api/detail: see gamelog.mjs
 const posRankApi = makePosRankApi({ PLAYERS, NHL, rng, hash, norm, nhlId, START });   // nhlrc, nhlrl, nhlrr, nhlrd, nhlrg in /api/dvp: see posrank.mjs
 const collegeApi = makeCollegeApi({ PLAYERS, LEAGUE, SCHEDULE, rng, hash, clamp, metaDay, makeNameOnce, norm, getShort: () => shortSeason });   // college tables in /api/dvp: see college.mjs
 

@@ -15,6 +15,7 @@
       { "stat": "steals", "label": "STL", "mid": 1, "hi": 2 },
       { "stat": "blocks", "label": "BLK", "mid": 1, "hi": 2 },
       { "stat": "turnovers", "label": "TO", "flip": true, "mid": 2, "hi": 1 },
+      { "stat": "fouls", "label": "PF", "flip": true, "mid": 4, "hi": 2 },
       { "stat": "points+rebounds+assists", "label": "PRA", "mid": 20, "hi": 34 },
       { "stat": "points+rebounds", "label": "P+R", "mid": 17, "hi": 28 },
       { "stat": "points+assists", "label": "P+A", "mid": 15, "hi": 26 },

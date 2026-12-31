@@ -1105,7 +1105,7 @@
         },
         {
           "h": "The Cut-Offs",
-          "t": "Basketball: points are green from 20 and yellow from 12, rebounds from 8 and 5, assists from 6 and 3, threes from 3 and 1, steals and blocks from 2 and 1, minutes from 30 and 20. A combined basketball stat adds up the cut-offs of its parts. Goals, assists and points in hockey and soccer, and touchdowns, are green from 2 and yellow at 1. Where less is better, as with turnovers, interceptions thrown, fouls and cards, the colors run the other way."
+          "t": "Basketball: points are green from 20 and yellow from 12, rebounds from 8 and 5, assists from 6 and 3, threes from 3 and 1, steals and blocks from 2 and 1, minutes from 30 and 20. Turnovers are green up to 1 and yellow at 2, and fouls are green up to 2 and yellow up to 4. A combined basketball stat adds up the cut-offs of its parts. Goals, assists and points in hockey and soccer, and touchdowns, are green from 2 and yellow at 1. Where less is better, as with turnovers, interceptions thrown, fouls and cards, the colors run the other way."
         },
         {
           "h": "Why This Matters",

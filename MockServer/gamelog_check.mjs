@@ -115,11 +115,14 @@ for (const sp of sports) {
     check(`${tag}: each stat on the board equals /api/detail's vals${isGap ? ' wherever it has a number' : ''}`, allEqual, why);
 
     if (BASKETBALL.has(sp)) {
-      const whole = ['minutes', 'points', 'rebounds', 'assists', 'threePointersMade', 'steals', 'blocks', ...Object.keys(SUMS)].filter(k => !(isGap && (k === 'steals' || k === 'blocks+steals')));
+      const whole = ['minutes', 'points', 'rebounds', 'assists', 'threePointersMade', 'steals', 'blocks', 'turnovers', 'fouls', ...Object.keys(SUMS)].filter(k => !(isGap && (k === 'steals' || k === 'blocks+steals')));
       check(`${tag}: the whole basketball set (${whole.length} stats)`, whole.every(k => stats[k]) && keys.length === whole.length, keys.join(','));
       const nc = (await get(`/api/nbacard?player=${enc(name)}&sport=${sp}&team=${enc(rows[0].team)}&stat=points`)).json;
       check(`${tag}: minutes equal /api/nbacard's minutes`, same(stats.minutes, nc.extra.minutes.vals) && same(g.games, nc.extra.minutes.meta));
-      check(`${tag}: no turnovers, which the real server does not keep per game`, stats.turnovers === undefined);
+      for (const k of ['turnovers', 'fouls']) {
+        const dt = (await get(`/api/detail?player=${enc(name)}&sport=${sp}&stat=${k}&game=${enc(rows[0].game)}`)).json;
+        check(`${tag}: ${k} equal /api/detail's vals for ${k}, whole numbers from 0${k === 'fouls' ? ' to 6' : ''}`, same(stats[k], dt.vals) && stats[k].every(v => Number.isInteger(v) && v >= 0 && (k !== 'fouls' || v <= 6)));
+      }
       let sumsOk = true, sumWhy = '';
       for (const [k, parts] of Object.entries(SUMS)) {
         if (!stats[k]) { if (!(isGap && k === 'blocks+steals')) { sumsOk = false; sumWhy += ` missing ${k}`; } continue; }
