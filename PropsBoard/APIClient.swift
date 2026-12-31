@@ -277,6 +277,14 @@ final class API {
         return r.history
     }
 
+    /// Every game of the player's season with one list per stat (the Game Log card). A server without the route
+    /// answers 404, which the caller treats as no card.
+    func gameLog(player: String, sport: String, team: String) async throws -> GLAnswer {
+        var q = [("player", player), ("sport", sport)]
+        if !team.isEmpty { q.append(("team", team)) }
+        return try await get("api/gamelog", q)
+    }
+
     func oppStat(_ p: Prop) async throws -> OppStatResponse {
         try await get("api/oppstat", [("sport", p.sport), ("stat", p.stat), ("game", p.game), ("team", p.team), ("line", p.lineText)])
     }

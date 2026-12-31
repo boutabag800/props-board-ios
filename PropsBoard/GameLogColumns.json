@@ -1,0 +1,69 @@
+{
+  "note": "The columns of the Game Log card and the cut-offs behind its cell colors, shared word for word by the iPhone app and the website. A column shows only when the server has numbers for its stat (or for one of its 'also' names). mid and hi are the lowest values that are yellow and green; anything under mid is pink. With flip, lower is better: a value of at most hi is green, at most mid is yellow, anything above is pink.",
+  "colors": { "high": "#5FD896", "mid": "#F0C850", "low": "#F47C8C", "ink": "#10151B" },
+  "sports": {
+    "NBA": "basketball", "WNBA": "basketball", "NCAAB": "basketball", "WNCAAB": "basketball",
+    "NHL": "hockey", "NFL": "football", "UCL": "soccer", "MLS": "soccer"
+  },
+  "sets": {
+    "basketball": [
+      { "stat": "minutes", "label": "MIN", "mid": 20, "hi": 30 },
+      { "stat": "points", "label": "PTS", "mid": 12, "hi": 20 },
+      { "stat": "rebounds", "label": "REB", "mid": 5, "hi": 8 },
+      { "stat": "assists", "label": "AST", "mid": 3, "hi": 6 },
+      { "stat": "threePointersMade", "label": "3PM", "mid": 1, "hi": 3 },
+      { "stat": "steals", "label": "STL", "mid": 1, "hi": 2 },
+      { "stat": "blocks", "label": "BLK", "mid": 1, "hi": 2 },
+      { "stat": "turnovers", "label": "TO", "flip": true, "mid": 2, "hi": 1 },
+      { "stat": "points+rebounds+assists", "label": "PRA", "mid": 20, "hi": 34 },
+      { "stat": "points+rebounds", "label": "P+R", "mid": 17, "hi": 28 },
+      { "stat": "points+assists", "label": "P+A", "mid": 15, "hi": 26 },
+      { "stat": "rebounds+assists", "label": "R+A", "mid": 8, "hi": 14 },
+      { "stat": "blocks+steals", "label": "B+S", "mid": 2, "hi": 4 }
+    ],
+    "hockey": [
+      { "stat": "shots_onGoal", "label": "SOG", "mid": 2, "hi": 4 },
+      { "stat": "goals", "label": "G", "mid": 1, "hi": 2 },
+      { "stat": "assists", "label": "A", "mid": 1, "hi": 2 },
+      { "stat": "points", "also": ["goals+assists"], "label": "PTS", "mid": 1, "hi": 2 },
+      { "stat": "powerPlay_goals+assists", "label": "PPP", "mid": 1, "hi": 2 },
+      { "stat": "goalie_saves", "label": "SV", "mid": 20, "hi": 30 }
+    ],
+    "football": [
+      { "stat": "passing_yards", "label": "PASS YDS", "mid": 200, "hi": 275 },
+      { "stat": "passing_completions", "label": "CMP", "mid": 18, "hi": 25 },
+      { "stat": "passing_attempts", "label": "ATT", "mid": 28, "hi": 38 },
+      { "stat": "passing_touchdowns", "label": "PASS TD", "mid": 1, "hi": 2 },
+      { "stat": "passing_interceptions", "label": "INT", "flip": true, "mid": 1, "hi": 0 },
+      { "stat": "passing_longestCompletion", "label": "LONG PASS", "mid": 25, "hi": 40 },
+      { "stat": "rushing_yards", "label": "RUSH YDS", "mid": 40, "hi": 80 },
+      { "stat": "rushing_attempts", "label": "CAR", "mid": 10, "hi": 18 },
+      { "stat": "rushing_longestRush", "label": "LONG RUSH", "mid": 10, "hi": 20 },
+      { "stat": "receiving_receptions", "label": "REC", "mid": 3, "hi": 6 },
+      { "stat": "receiving_yards", "label": "REC YDS", "mid": 40, "hi": 80 },
+      { "stat": "receiving_longestReception", "label": "LONG REC", "mid": 15, "hi": 30 },
+      { "stat": "passing+rushing_yards", "label": "PASS+RUSH", "mid": 225, "hi": 300 },
+      { "stat": "rushing+receiving_yards", "label": "RUSH+REC", "mid": 50, "hi": 100 },
+      { "stat": "touchdowns", "label": "TD", "mid": 1, "hi": 2 },
+      { "stat": "fieldGoals_made", "label": "FGM", "mid": 1, "hi": 2 },
+      { "stat": "extraPoints_kicksMade", "label": "XPM", "mid": 2, "hi": 3 },
+      { "stat": "kicking_totalPoints", "label": "KICK PTS", "mid": 5, "hi": 9 },
+      { "stat": "defense_combinedTackles", "label": "TKL", "mid": 4, "hi": 7 },
+      { "stat": "defense_soloTackles", "label": "SOLO", "mid": 3, "hi": 5 },
+      { "stat": "defense_assistedTackles", "label": "AST TKL", "mid": 2, "hi": 3 },
+      { "stat": "defense_sacks", "label": "SACK", "mid": 0.5, "hi": 2 },
+      { "stat": "defense_interceptions", "label": "DEF INT", "mid": 1, "hi": 2 }
+    ],
+    "soccer": [
+      { "stat": "shots", "label": "SH", "mid": 1, "hi": 3 },
+      { "stat": "shots_onTarget", "also": ["shots_onGoal"], "label": "SOT", "mid": 1, "hi": 2 },
+      { "stat": "goals", "also": ["points"], "label": "G", "mid": 1, "hi": 2 },
+      { "stat": "assists", "label": "AST", "mid": 1, "hi": 2 },
+      { "stat": "goals+assists", "also": ["points+assists"], "label": "G+A", "mid": 1, "hi": 2 },
+      { "stat": "saves", "also": ["goalie_saves"], "label": "SV", "mid": 3, "hi": 5 },
+      { "stat": "fouls", "label": "FOUL", "flip": true, "mid": 2, "hi": 1 },
+      { "stat": "cards", "also": ["yellowCards"], "label": "CARD", "flip": true, "mid": 1, "hi": 0 },
+      { "stat": "offsides", "label": "OFF", "flip": true, "mid": 1, "hi": 0 }
+    ]
+  }
+}

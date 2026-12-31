@@ -56,11 +56,13 @@ enum ThemePref: String, CaseIterable, Identifiable {
 }
 
 struct Card: ViewModifier {
+    /// the corner of every card; a band drawn across a card's top edge follows it
+    static let radius: CGFloat = 16
     var padding: CGFloat = 12
     func body(content: Content) -> some View {
         content
             .padding(padding)
-            .background(Theme.panel, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .background(Theme.panel, in: RoundedRectangle(cornerRadius: Card.radius, style: .continuous))
             .shadow(color: .black.opacity(0.06), radius: 4, y: 2)
     }
 }

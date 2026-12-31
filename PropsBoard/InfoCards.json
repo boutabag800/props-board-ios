@@ -1073,6 +1073,67 @@
           "t": "A line is set one player at a time. The rank shows how that player's recent numbers compare with everyone who does the same job, so a hot stretch or a soft line stands out."
         }
       ]
+    },
+    {
+      "key": "gameLog",
+      "title": "Game Log",
+      "sections": [
+        {
+          "h": "Game Log",
+          "t": "Every game {last} has played this season, newest first, with one column for each stat the board keeps. The date and the opponent stay in place while the stats slide sideways. The stat of the prop on screen has its column name in color."
+        },
+        {
+          "h": "The Colors",
+          "t": "Each cell is colored by how big its number is for that stat. The cut-offs are the same for every player, so a star's log is mostly green and a reserve's mostly pink. A dash means there is no number for that game.",
+          "l": [
+            {
+              "m": "dot",
+              "c": "good",
+              "t": "Green: a strong game"
+            },
+            {
+              "m": "dot",
+              "c": "mid",
+              "t": "Yellow: a middling game"
+            },
+            {
+              "m": "dot",
+              "c": "bad",
+              "t": "Pink: a weak game"
+            }
+          ]
+        },
+        {
+          "h": "The Cut-Offs",
+          "t": "Basketball: points are green from 20 and yellow from 12, rebounds from 8 and 5, assists from 6 and 3, threes from 3 and 1, steals and blocks from 2 and 1, minutes from 30 and 20. A combined basketball stat adds up the cut-offs of its parts. Goals, assists and points in hockey and soccer, and touchdowns, are green from 2 and yellow at 1. Where less is better, as with turnovers, interceptions thrown, fouls and cards, the colors run the other way."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A hit rate says how often a line was cleared. The log shows the games behind it: the opponent, the minutes, and whether {last}'s other stats moved with it."
+        }
+      ]
+    },
+    {
+      "key": "alsoTrending",
+      "title": "Also Trending",
+      "sections": [
+        {
+          "h": "Also Trending",
+          "t": "{last}'s other props for this game that are on a run: the main line of each stat that hit in at least 8 of every 10 recent games, Over or Under. The stat on screen is left out."
+        },
+        {
+          "h": "The Numbers",
+          "t": "The count on the right is how many of the last 10 games cleared the line, or stayed under it. With fewer than 10 games on file it counts those, and a prop needs at least 5. A game that lands exactly on the line is not counted as a hit."
+        },
+        {
+          "h": "Prices",
+          "t": "A line priced shorter than about -350 is left out: it hits most nights for nearly everyone. The price shown is the best one on the board for that side."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "One hot stat often comes with another. A tap on a row opens that prop."
+        }
+      ]
     }
   ]
 }

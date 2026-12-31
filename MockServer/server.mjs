@@ -20,6 +20,7 @@ import { makeGameApi } from './game.mjs';
 import { makeLeaderboard } from './leaderboard.mjs';
 import { makeCollegeApi } from './college.mjs';
 import { makePosRankApi } from './posrank.mjs';
+import { makeGameLogApi } from './gamelog.mjs';
 import { SOCCER, SOCCER_SCHEDULE, SOCCER_SEASON_GAMES, SOCCER_GAP_DAYS, SOCCER_ROLES, SOCCER_NO_NUMBERS, SOCCER_LINE, soccerLeague, soccerPool, soccerBase, soccerGame, soccerKey, makeSoccerApi } from './soccer.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SEED = JSON.parse(fs.readFileSync(path.join(HERE, 'seed.json'), 'utf8'));
@@ -364,7 +365,7 @@ function detail(q) {
     return { vals: real.games.map(x => keys.reduce((a, k) => a + (st(x)[k] ?? 0), 0)), meta: real.games.map(real.tag), h2h: [], h2hMeta: [], prev: [], opp: opp ? opp.nick.toLowerCase() : null };
   }
   return {
-    vals: log.map(x => x.vals[stat] ?? 0), meta: log.map(x => x.meta),
+    vals: gameLogApi.extra(p, stat, log) ?? log.map(x => x.vals[stat] ?? 0), meta: log.map(x => x.meta),
     h2h: vsOpp.map(x => x.vals[stat] ?? 0).concat(old),
     h2hMeta: vsOpp.map(x => x.meta).concat(old.map((_, i) => `${1 + (i * 2) % 12}/${3 + i * 4}|${i % 2 ? '@' : 'vs'}|${opp.key}`)),
     prev: Array.from({ length: 60 }, () => Math.max(0, Math.round(normal(r, m * 0.92, Math.max(0.7, m * cv))))),
@@ -466,6 +467,7 @@ const metaDay = meta => {                                          // "12/27|vs|
   return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
 };
 const gameApi = makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNameOnce, norm });   // /api/game: see game.mjs
+const gameLogApi = makeGameLogApi({ PLAYERS, getShort: () => shortSeason });   // /api/gamelog and basketball minutes in /api/detail: see gamelog.mjs
 const posRankApi = makePosRankApi({ PLAYERS, NHL, rng, hash, norm, nhlId, START });   // nhlrc, nhlrl, nhlrr, nhlrd, nhlrg in /api/dvp: see posrank.mjs
 const collegeApi = makeCollegeApi({ PLAYERS, LEAGUE, SCHEDULE, rng, hash, clamp, metaDay, makeNameOnce, norm, getShort: () => shortSeason });   // college tables in /api/dvp: see college.mjs
 
@@ -715,6 +717,10 @@ const server = http.createServer(async (req, res) => {
     }
     case '/api/games': return send(res, 200, { games: SCHEDULE.filter(g => g.sport === q.get('sport')).flatMap(g => [g.away, g.home].map(t => ({ game: g.game, game_time: g.t, team: t }))) });
     case '/api/detail': return send(res, 200, detail(q));
+    case '/api/gamelog': {   // every game of a player's season, one list per stat (props-board-site/tests/gamelog_contract.md, section 1)
+      if (!q.get('player') || !q.get('sport')) return send(res, 400, { error: 'missing params' });
+      return send(res, 200, gameLogApi.answer(q.get('player'), q.get('sport')));
+    }
     case '/api/game': return send(res, 200, realGameAnswer(q) ?? gameApi(q));
     case '/api/linehistory': return send(res, 200, lineHistory(q));
     case '/api/oppstat': return send(res, 200, oppStat(q));

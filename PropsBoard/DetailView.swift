@@ -23,6 +23,9 @@ struct DetailView: View {
     @State private var noGamePage: Set<String> = []
     @State private var gameTask: Task<Void, Never>?
 
+    /// the first card of the screen, where a tap in Also Trending brings the screen back to
+    private static let topID = "detail.top"
+
     init(row: Prop, side: Side, siblings: [Prop]) {
         _m = StateObject(wrappedValue: DetailModel(row: row, side: side))
         self.siblings = siblings
@@ -66,12 +69,19 @@ struct DetailView: View {
     }
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 12) {
                 StatisticsCard(m: m, siblings: siblings, onMatchup: { showMatchup = true }, onPosRank: { showPosRank = true }, onGame: { openGame($0, bar: $1) })
+                    .id(DetailView.topID)
+                AlsoTrendingCard(m: m, siblings: siblings) { prop, side in
+                    m.show(prop, side: side)
+                    withAnimation { proxy.scrollTo(DetailView.topID, anchor: .top) }
+                }
                 CollegeFilterCard(m: m)
                 SoccerFilterCard(m: m)
                 FormCard(m: m)
+                GameLogCard(m: m)
                 if m.row.sport == "NHL", let h = m.hockey {
                     HockeyShotChartCard(h: h, m: m, name: m.displayName)
                     HockeyOutcomesCard(h: h, name: m.displayName, m: m) { showMatchup = true }
@@ -91,6 +101,7 @@ struct DetailView: View {
             .padding(.horizontal, 14)
             .padding(.top, 12)
             .padding(.bottom, 30)
+        }
         }
         .safeAreaInset(edge: .top, spacing: 0) { header }
         .background(Theme.bg.ignoresSafeArea())

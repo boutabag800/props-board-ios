@@ -52,9 +52,10 @@ final class MoversModel: ObservableObject {
         var best: [String: Streak] = [:]
         for p in rows {
             for side in Side.allCases {
-                guard let r = p.recentHits(side), r.games >= 5, Double(r.hits) / Double(r.games) >= 0.8,
-                      let price = p.priceInfo(side), price.implied <= 0.78 else { continue }
-                let s = Streak(id: p.id + side.rawValue, prop: p, side: side, hits: r.hits, games: r.games, implied: price.implied)
+                // the rule is shared with the Also Trending card (GameLogMath.streak)
+                let glProp = GameLogMath.Prop(stat: p.stat, line: p.line, isMain: p.isMain, spark: p.spark.map { Optional($0) }, books: p.books)
+                guard let r = GameLogMath.streak(glProp, side: side == .over ? .over : .under) else { continue }
+                let s = Streak(id: p.id + side.rawValue, prop: p, side: side, hits: r.hits, games: r.games, implied: r.implied)
                 if let current = best[p.player], current.score >= s.score { continue }
                 best[p.player] = s
             }
@@ -254,9 +255,10 @@ struct MoversView: View {
         static let subtitle: CGFloat = (title * 0.7).rounded()
     }
 
+    /// The heading sits in its own tinted box across the top of the card, with a line under it,
+    /// so it reads as apart from the rows below.
     private func section<Content: View>(_ title: String, _ subtitle: String, @ViewBuilder content: () -> Content) -> some View {
-        // 10 between the rows, as before; the heading gets a little more room under it
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(title)
                     .font(.system(size: Heading.title, weight: .bold))
@@ -268,10 +270,17 @@ struct MoversView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.bottom, 2)
-            content()
+            .padding(12)
+            // the chip tint with the soft fill over it: deeper than the page in the light theme,
+            // lighter than the card in the dark one, so the box shows in both
+            .background { ZStack { Theme.chip; Theme.fill } }
+            .clipShape(UnevenRoundedRectangle(topLeadingRadius: Card.radius, topTrailingRadius: Card.radius, style: .continuous))
+            Rectangle().fill(Theme.line).frame(height: 1)
+            // 10 between the rows, as before
+            VStack(alignment: .leading, spacing: 10) { content() }
+                .padding(12)
         }
-        .card()
+        .card(0)
     }
 
     private func link(_ prop: Prop, side: Side = .over, title: String, detail: String, value: String, caption: String, color: Color, logo: URL? = nil) -> some View {

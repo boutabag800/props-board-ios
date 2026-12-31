@@ -29,6 +29,11 @@ final class DetailModel: ObservableObject {
     @Published private(set) var lineups: [LineupTeam?] = []
     /// Every prop the board has for this player in this game: each stat, and each line of it.
     @Published private(set) var family: [Prop] = []
+    /// The player's season, game by game, for the Game Log card. It belongs to the player, so it is asked for once and
+    /// kept while the stat, line or side changes. nil while loading, on a failure (a server without the route included)
+    /// and for a sport with no Game Log.
+    @Published private(set) var gameLog: GLAnswer?
+    private var gameLogKey = ""
 
     /// H2H, L5, L10, L20, Season or Prev
     @Published var window = "L10" { didSet { selected = nil } }
@@ -185,6 +190,7 @@ final class DetailModel: ObservableObject {
                 self.family = r.rows.filter { $0.player == p.player && $0.game == p.game && seen.insert($0.id).inserted }
             }
         }
+        Task { [weak self] in await self?.loadGameLog(p) }
         Task { await RefData.shared.ensureInjuries(p.sport) }
         Task { await RefData.shared.ensureTeams(p.sport) }
         Task { [weak self] in
@@ -233,6 +239,26 @@ final class DetailModel: ObservableObject {
                 guard let self, mine == self.token else { return }
                 self.zones = z
             }
+        }
+    }
+
+    /// The game log belongs to a player, so it is loaded once and kept while the user moves between that player's props.
+    /// A failure, an empty answer or a route the server does not have yet means no card, quietly. A request that did not
+    /// reach the server is asked again the next time; an answer of any kind is kept.
+    private func loadGameLog(_ p: Prop) async {
+        let key = Fmt.norm(p.player) + "|" + p.sport
+        guard key != gameLogKey, GLColumns.bundled?.set(forSport: p.sport) != nil else { return }
+        gameLogKey = key
+        gameLog = nil
+        do {
+            let answer = try await API.shared.gameLog(player: p.player, sport: p.sport, team: p.team)
+            guard gameLogKey == key else { return }
+            gameLog = answer.isEmpty ? nil : answer
+        } catch {
+            guard gameLogKey == key else { return }
+            gameLog = nil
+            if case APIError.transport = error { gameLogKey = "" }
+            if error is CancellationError { gameLogKey = "" }
         }
     }
 
