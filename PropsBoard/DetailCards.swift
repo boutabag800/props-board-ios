@@ -12,6 +12,8 @@ private func note(_ text: String) -> some View {
 struct MatchupCard: View {
     @ObservedObject var m: DetailModel
     @EnvironmentObject private var ref: RefData
+    /// opens the page of a game from its Past Games chip
+    @StateObject private var opener = GameOpener()
 
     var body: some View {
         if let opp = m.row.oppKey, let pos = m.position, let spec = DefenseGroups.spec(m.row.sport),
@@ -57,24 +59,47 @@ struct MatchupCard: View {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 6) {
                             ForEach(Array(recent.prefix(5).enumerated()), id: \.offset) { _, g in
-                                VStack(alignment: .leading, spacing: 1) {
-                                    HStack(spacing: 4) {
-                                        Text(g.won ? "W" : "L").fontWeight(.bold).foregroundStyle(g.won ? Theme.good : Theme.bad)
-                                        Text("\(Int(g.pointsFor))-\(Int(g.pointsAgainst)) \(g.home ? "vs" : "@") \(Teams.display(g.opp, sport: m.row.sport))")
-                                            .foregroundStyle(Theme.text)
-                                    }
-                                    Text(String(g.date.dropFirst(5)).replacingOccurrences(of: "-", with: "/")).foregroundStyle(Theme.mute)
-                                }
-                                .font(.system(size: 12))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 6)
-                                .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                                pastChip(g)
                             }
                         }
                     }
                 }
             }
             .card()
+            .gameOpener(opener)
+        }
+    }
+
+    /// One past game of the opponent. With the game's id (the jobs' tables from 2026-12-31 on) it opens that game's page.
+    @ViewBuilder
+    private func pastChip(_ g: RecentGame) -> some View {
+        let day = String(g.date.dropFirst(5)).replacingOccurrences(of: "-", with: "/")
+        let score = "\(Int(g.pointsFor))-\(Int(g.pointsAgainst)) \(g.home ? "vs" : "@") \(Teams.display(g.opp, sport: m.row.sport))"
+        let body = HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(spacing: 4) {
+                    Text(g.won ? "W" : "L").fontWeight(.bold).foregroundStyle(g.won ? Theme.good : Theme.bad)
+                    Text(score).foregroundStyle(Theme.text)
+                }
+                Text(day).foregroundStyle(Theme.mute)
+            }
+            if g.id != nil {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.mute.opacity(0.6))
+            }
+        }
+        .font(.system(size: 12))
+        .padding(.horizontal, 9)
+        .padding(.vertical, 6)
+        .background(Theme.fill, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        if let id = g.id {
+            Button { opener.open(sport: m.row.sport, id: id) } label: { body.contentShape(Rectangle()) }
+                .buttonStyle(PressStyle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(g.won ? "Won" : "Lost") \(score), \(day)")
+                .accessibilityHint("Opens the game page")
+                .accessibilityAddTraits(.isButton)
+        } else {
+            body
         }
     }
 }

@@ -279,10 +279,10 @@ final class BoardModel: ObservableObject {
             if filters.sport != sport { return }
         }
         if let picks = try? await API.shared.groupPicks(sport: sport) { groupPicks = picks }
-        let before = RefData.shared.dvp.count
+        let before = RefData.shared.gradeTablesLoaded
         for s in Set(rows.map(\.sport)) { await RefData.shared.ensureDvP(s) }
         if rows.contains(where: { Soccer.isSport($0.sport) }) { await RefData.shared.ensureSoccer() }
-        if sort == "dvp", RefData.shared.dvp.count != before { rows = sorted(rows) }
+        if sort == "dvp", RefData.shared.gradeTablesLoaded != before { rows = sorted(rows) }
     }
 
     // MARK: Filter helpers

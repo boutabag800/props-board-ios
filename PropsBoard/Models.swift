@@ -428,9 +428,12 @@ struct RecentGame: Decodable, Hashable {
     let pointsFor: Double
     let pointsAgainst: Double
     let won: Bool
+    /// the game's id for its page (the job's tables from 2026-12-31 on); nil in an older table, whose chip stays plain
+    let id: String?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
+        id = c.str("id").flatMap { $0.isEmpty ? nil : $0 }
         date = c.str("d") ?? ""
         opp = c.str("o") ?? ""
         home = (c.str("h") ?? "") == "home"

@@ -242,7 +242,8 @@ export function makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNa
   }
 
   // ---- GET /api/game ----
-  return function gameApi(q) {
+  // gameApi.forMeta(sport, teamAb, meta): the game of that club on that day, built and findable by its id (gamelinks.mjs)
+  const gameApi = function (q) {
     const sport = q.get('sport');
     if (!PER[sport]) return { player: null, gid: null, game: null };
     if (q.get('id')) { const k = where.get(q.get('id')); return { game: k ? build(...k).game : null }; }
@@ -255,4 +256,6 @@ export function makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNa
     const { game } = build(sport, p.team, e.meta);
     return { player, gid: game.id, game };
   };
+  gameApi.forMeta = (sport, teamAb, meta) => build(sport, teamAb, meta).game;
+  return gameApi;
 }

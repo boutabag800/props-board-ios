@@ -23,6 +23,7 @@ import { makePosRankApi } from './posrank.mjs';
 import { makeGameLogApi } from './gamelog.mjs';
 import { makeMovers, plantStories } from './movers.mjs';
 import { makeNflTables } from './nfl.mjs';
+import { makeGameLinks } from './gamelinks.mjs';
 import { SOCCER, SOCCER_SCHEDULE, SOCCER_SEASON_GAMES, SOCCER_GAP_DAYS, SOCCER_ROLES, SOCCER_NO_NUMBERS, SOCCER_LINE, soccerLeague, soccerPool, soccerBase, soccerGame, soccerKey, makeSoccerApi } from './soccer.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SEED = JSON.parse(fs.readFileSync(path.join(HERE, 'seed.json'), 'utf8'));
@@ -638,6 +639,8 @@ const NHL_LEAGUE = (() => {
     teams: Object.fromEntries(NHL.map(t => [t.ab, { n: t.name, c: clubs[t.ab].c, k: [t.ab.toLowerCase(), norm(clubs[t.ab].c), norm(t.name)] }])),
     pp: Object.fromEntries(NHL.map(t => [t.ab, clubs[t.ab].pp])), pk: Object.fromEntries(NHL.map(t => [t.ab, clubs[t.ab].pk])) } };
 })();
+const GL = makeGameLinks({ PLAYERS, LEAGUE, NHL_LEAGUE, DVP, gameApi, isoDay });   // ids for the Past Games chips, nhla and hockey positions: see gamelinks.mjs
+let nhlaTable = true;               // test helper: when off, `nhla` is missing, as on an older server (see /__dvp?nhla=0)
 // Development only: NHL_REAL_DIR=<folder written by `nhl_shots.py --dry`> serves those real tables in place of
 // the made-up ones, to see real numbers, long club names and headshots. The board stays made up, so
 // NHL_REAL_AS="dane sterling=lane hutson" shows a real skater's table on a made-up skater's card.
@@ -680,6 +683,10 @@ const server = http.createServer(async (req, res) => {
     return send(res, 200, { ok: true, note: noSoccerTables ? 'the soccer tables are missing (test helper)' : 'the soccer tables are back (test helper)' });
   }
   if (route === '/__dvp') {
+    if (q.has('nhla')) {   // /__dvp?nhla=0|1: the hockey grade table only; the football helper below is left alone
+      nhlaTable = q.get('nhla') !== '0';
+      return send(res, 200, { ok: true, note: nhlaTable ? 'the hockey grade table is present (test helper)' : 'the hockey grade table is missing (test helper)' });
+    }
     nflTables = q.get('nfl') !== '0';
     return send(res, 200, { ok: true, note: nflTables ? 'the football defense tables are present (test helper)' : 'the football defense tables are missing (test helper)' });
   }
@@ -726,7 +733,8 @@ const server = http.createServer(async (req, res) => {
       if (!emptyBoard) for (const r of ROWS) if (r.sport === q.get('sport') && !seen.has(r.player)) seen.set(r.player, r.team);
       // football also sends the roster position as a third item; "" for a few players, so the app's fallbacks are used (see nfl.mjs)
       const list = [...seen.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1);
-      return send(res, 200, { players: q.get('sport') === 'NFL' ? list.map(([n, t]) => [n, t, NFLT.rosterPos(n)]) : list });
+      // hockey sends it too (C, LW, RW, D, G), blank for two players (gamelinks.mjs)
+      return send(res, 200, { players: q.get('sport') === 'NFL' ? list.map(([n, t]) => [n, t, NFLT.rosterPos(n)]) : q.get('sport') === 'NHL' ? list.map(([n, t]) => [n, t, GL.position(n)]) : list });
     }
     case '/api/games': return send(res, 200, { games: SCHEDULE.filter(g => g.sport === q.get('sport')).flatMap(g => [g.away, g.home].map(t => ({ game: g.game, game_time: g.t, team: t }))) });
     case '/api/detail': M.noteOpen(user, q); return send(res, 200, detail(q));   // an open counts for Most Researched
@@ -747,6 +755,7 @@ const server = http.createServer(async (req, res) => {
     case '/api/lineup': return send(res, 200, lineup(q));
     case '/api/dvp': {
       if (!nflTables && /^nfl(vs)?$/.test(String(q.get('sport')))) return send(res, 200, { dvp: null });   // /__dvp?nfl=0
+      if (norm(q.get('sport')) === 'nhla') return send(res, 200, { dvp: nhlaTable ? GL.nhla() : null });   // hockey grades for the board's rows
       const sp = q.get('sport'), real = collegeReal(sp), cb = real !== undefined ? real : collegeApi(sp);   // cbx and cbt<team>: the college tables
       const sr = soccerReal(sp), sc0 = sr !== undefined ? sr : soccerApi(sp), sc = noSoccerTables && sc0 !== undefined ? null : sc0;                               // scx and scp<sport><player>: the soccer tables
       const pr = posRankApi(sp);                                                                                                                                  // nhlr<c|l|r|d|g>: the NHL position tables

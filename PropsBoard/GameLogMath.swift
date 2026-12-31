@@ -130,6 +130,10 @@ struct GLRow: Equatable {
     let values: [Double?]
     let cells: [String]
     let tiers: [GLTier]
+    /// the game's tag as sent ("12/27|vs|WSH"): which game the row is
+    let tag: String
+    /// how many games of the log before this one (newer ones) have the same date and opponent
+    let newer: Int
 }
 
 struct GLTable: Equatable {
@@ -179,6 +183,12 @@ enum GameLogMath {
         return (p.count > 1 && p[1] == "@" ? "@ " : "vs ") + opp
     }
 
+    /// Two game tags with the same date and opponent (a doubleheader, say).
+    static func sameGame(_ a: String, _ b: String) -> Bool {
+        let x = a.components(separatedBy: "|"), y = b.components(separatedBy: "|")
+        return x.count > 2 && y.count > 2 && x[0] == y[0] && x[2] == y[2]
+    }
+
     // MARK: The table
 
     /// The card's table for an answer, or nil when there is no card: a sport with no set, or no column with a
@@ -202,8 +212,9 @@ enum GameLogMath {
                 return i < list.count ? list[i] : nil
             }
             if values.allSatisfy({ $0 == nil }) { continue }
+            let same = games[..<i].filter { sameGame($0, g) }.count
             rows.append(GLRow(date: g.components(separatedBy: "|")[0], opp: oppText(g), values: values,
-                              cells: values.map(text), tiers: zip(used, values).map { tier($0.col, $1) }))
+                              cells: values.map(text), tiers: zip(used, values).map { tier($0.col, $1) }, tag: g, newer: same))
         }
         guard !rows.isEmpty else { return nil }
         let n = rows.count

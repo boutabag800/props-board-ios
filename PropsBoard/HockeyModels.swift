@@ -15,14 +15,7 @@ enum Hockey {
     static let zoneLabels = ["LOW LEFT", "LOW", "LOW RIGHT", "BOARDS", "SLOT", "BOARDS", "LEFT", "POINT", "RIGHT"]
     static let zoneSpoken = ["Low left", "Low", "Low right", "Left boards", "Slot", "Right boards", "Left", "Point", "Right"]
 
-    static func group(of pos: String) -> String {
-        switch pos.uppercased() {
-        case "D": return "D"
-        case "C": return "C"
-        case "L", "R", "W": return "W"
-        default: return "F"
-        }
-    }
+    static func group(of pos: String) -> String { HockeyRank.group(of: pos) }
 
     static func groupName(_ g: String) -> String {
         ["D": "Defensemen", "C": "Centers", "W": "Wingers", "F": "Forwards"][g] ?? g
@@ -246,6 +239,8 @@ struct HockeyPastGame {
     let goalsFor: Int
     let goalsAgainst: Int
     let kind: String
+    /// the game's id for its page (a seventh item of the row); nil in an older table, whose chip stays plain
+    var id: String? = nil
 }
 
 struct HockeyZoneWindow {
@@ -308,7 +303,8 @@ struct HockeyClub: Decodable {
         let pastRows: [HRow] = c.arr("past")
         past = pastRows.compactMap { r in
             guard !r.s(0).isEmpty, !r.s(1).isEmpty else { return nil }
-            return HockeyPastGame(date: r.s(0), opp: r.s(1), home: r.n(2) != 0, goalsFor: Int(r.n(3)), goalsAgainst: Int(r.n(4)), kind: r.s(5))
+            return HockeyPastGame(date: r.s(0), opp: r.s(1), home: r.n(2) != 0, goalsFor: Int(r.n(3)), goalsAgainst: Int(r.n(4)), kind: r.s(5),
+                                   id: r.s(6).isEmpty ? nil : r.s(6))
         }
         dates = c.arr("dates")
         let up: [HRow] = c.arr("up")

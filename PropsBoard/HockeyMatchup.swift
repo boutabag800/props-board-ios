@@ -7,6 +7,8 @@ import SwiftUI
 struct HockeyMatchupPage: View {
     @ObservedObject var m: DetailModel
     let h: HockeyContext
+    /// opens the page of a game from its Past Games chip
+    @StateObject private var opener = GameOpener()
 
     var body: some View {
         ScrollView {
@@ -37,6 +39,7 @@ struct HockeyMatchupPage: View {
             }
         }
         .accessibilityIdentifier("hockey.matchup.page")
+        .gameOpener(opener)
         // a pushed page does not take the environment of the page it was pushed from, so it has its own
         .playerLinks()
     }
@@ -78,10 +81,36 @@ struct HockeyMatchupPage: View {
         }
     }
 
+    /// With the game's id the chip opens that game's page; an older table has none and the chip stays plain.
+    @ViewBuilder
     private func chip(_ g: HockeyPastGame) -> some View {
-        let away = g.home ? g.opp : h.opp, home = g.home ? h.opp : g.opp
-        let awayScore = g.home ? g.goalsAgainst : g.goalsFor, homeScore = g.home ? g.goalsFor : g.goalsAgainst
-        let final = g.kind == "OT" || g.kind == "SO" ? "Final/\(g.kind)" : "Final"
+        let spoken = chipSpoken(g)
+        if let id = g.id {
+            Button { opener.open(sport: "NHL", id: id) } label: { chipBody(g).contentShape(Rectangle()) }
+                .buttonStyle(PressStyle())
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken)
+                .accessibilityHint("Opens the game page")
+                .accessibilityAddTraits(.isButton)
+        } else {
+            chipBody(g)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(spoken)
+        }
+    }
+
+    private func chipSides(_ g: HockeyPastGame) -> (away: String, home: String, awayScore: Int, homeScore: Int, final: String) {
+        (g.home ? g.opp : h.opp, g.home ? h.opp : g.opp, g.home ? g.goalsAgainst : g.goalsFor, g.home ? g.goalsFor : g.goalsAgainst,
+         g.kind == "OT" || g.kind == "SO" ? "Final/\(g.kind)" : "Final")
+    }
+
+    private func chipSpoken(_ g: HockeyPastGame) -> String {
+        let c = chipSides(g)
+        return "\(c.away) \(c.awayScore), \(c.home) \(c.homeScore), \(c.final), \(Hockey.md(g.date))"
+    }
+
+    private func chipBody(_ g: HockeyPastGame) -> some View {
+        let (away, home, awayScore, homeScore, final) = chipSides(g)
         func line(_ code: String, _ score: Int, _ won: Bool) -> some View {
             HStack(spacing: 5) {
                 HockeyLogo(code: code, size: 15)
@@ -101,12 +130,13 @@ struct HockeyMatchupPage: View {
                 Text(Hockey.md(g.date))
             }
             .font(.system(size: 10)).foregroundStyle(Theme.mute)
+            if g.id != nil {
+                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(Theme.mute.opacity(0.6))
+            }
         }
         .padding(.horizontal, 10).padding(.vertical, 8)
         .background(Theme.panel, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .shadow(color: .black.opacity(0.06), radius: 3, y: 1)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(away) \(awayScore), \(home) \(homeScore), \(final), \(Hockey.md(g.date))")
     }
 }
 
@@ -559,11 +589,7 @@ extension HockeyContext {
     /// to skaters at this one's position, in the prop's stat. nil for a stat the table does not cover.
     func matchupRank(stat propStat: String) -> Int? {
         guard let stat = HockeyStat.of(prop: propStat), let all = club?.allowed["all"] else { return nil }
-        let groups = group == "D" ? ["D", "ALL"] : group == "F" ? ["F", "ALL"] : [group, "F", "ALL"]
-        for g in groups {
-            if let a = all[g]?[stat.rawValue] { return a.rank }
-        }
-        return nil
+        return HockeyRank.lookup(all, group: group, stat: stat.rawValue)?.rank
     }
 }
 

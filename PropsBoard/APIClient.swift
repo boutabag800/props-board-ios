@@ -303,6 +303,12 @@ final class API {
         return r.dvp
     }
 
+    /// What every NHL club allows by position group and stat (the board's DVP and GRADE for hockey rows). nil when the job has not posted it.
+    func hockeyAllowed() async throws -> HockeyAllowedTable? {
+        let r: DvPEnvelope<HockeyAllowedTable> = try await get("api/dvp", [("sport", "nhla")])
+        return r.dvp
+    }
+
     /// One position's table behind the Pos Rank tile and screen: `letter` is c, l, r, d or g. nil when the job has not posted it.
     func posRankTable(_ letter: String) async throws -> PRTable? {
         let r: DvPEnvelope<PRTable> = try await get("api/dvp", [("sport", "nhlr" + letter)])

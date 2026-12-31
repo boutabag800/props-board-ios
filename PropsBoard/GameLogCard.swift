@@ -58,6 +58,8 @@ struct GameLogCard: View {
     /// Show More is remembered while the screen is open, and starts closed
     @State private var expanded = false
     @State private var slide = GLSlide()
+    /// opens the page of the game behind a row (NHL, NBA and NFL)
+    @StateObject private var opener = GameOpener()
 
     private static let rowHeight: CGFloat = 26
     private static let rowGap: CGFloat = 3
@@ -106,6 +108,7 @@ struct GameLogCard: View {
                         .onAppear { reveal(markedIndex, widths, proxy) }
                         .onChange(of: markedIndex) { _, new in reveal(new, widths, proxy) }
                     }
+                    if linked { chevronColumn(t) }
                 }
                 if t.more {
                     Button { expanded.toggle() } label: {
@@ -120,6 +123,32 @@ struct GameLogCard: View {
                 }
             }
             .card()
+            .gameOpener(opener)
+        }
+    }
+
+    /// A sport with game pages: its rows open the game
+    private var linked: Bool { GamePageArgs.supports(m.row.sport) }
+
+    private func open(_ r: GLRow) {
+        guard let args = m.gameArgs(tag: r.tag, newer: r.newer, siblings: m.props(orElse: []), info: m.info("gamePage")) else { return }
+        opener.open(args: args)
+    }
+
+    /// The small chevron at the right end of each row, in step with the rows; it stays in place while the stat columns slide.
+    private func chevronColumn(_ t: GLTable) -> some View {
+        let rows = Array(t.visibleRows(expanded: expanded))
+        return VStack(spacing: Self.rowGap) {
+            header("").frame(width: 8)
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(Theme.mute.opacity(0.6))
+                    .frame(width: 8, height: Self.rowHeight)
+                    .contentShape(Rectangle())
+                    .onTapGesture { open(r) }
+                    .accessibilityHidden(true)
+            }
         }
     }
 
@@ -158,7 +187,7 @@ struct GameLogCard: View {
                 header("OPP").frame(width: Self.oppWidth, alignment: .leading)
             }
             ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
-                HStack(spacing: 6) {
+                let label = HStack(spacing: 6) {
                     Text(r.date).frame(width: Self.dateWidth, alignment: .leading)
                     Text(r.opp).frame(width: Self.oppWidth, alignment: .leading)
                 }
@@ -167,6 +196,15 @@ struct GameLogCard: View {
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .frame(height: Self.rowHeight)
+                if linked {
+                    // the one button VoiceOver finds for the row; the numbers beside it are read as they were
+                    Button { open(r) } label: { label.contentShape(Rectangle()) }
+                        .buttonStyle(PressStyle())
+                        .accessibilityLabel("\(r.date) \(r.opp)")
+                        .accessibilityHint("Opens the game page")
+                } else {
+                    label
+                }
             }
         }
     }
@@ -189,6 +227,8 @@ struct GameLogCard: View {
                     }
                 }
                 .frame(height: Self.rowHeight)
+                .contentShape(Rectangle())
+                .onTapGesture { if linked { open(r) } }
             }
         }
     }

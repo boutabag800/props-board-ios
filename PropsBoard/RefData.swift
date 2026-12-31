@@ -46,6 +46,10 @@ final class RefData: ObservableObject {
     @Published private(set) var injuries: [String: [InjuryTeam]] = [:]
     /// The NHL league table, loaded once per session.
     @Published private(set) var nhlLeague: HockeyLeague?
+    /// What each NHL club allows by position group, for the board's DVP and GRADE; loaded once hockey rows are on the board.
+    @Published private(set) var nhlAllowed: HockeyAllowedTable?
+    /// when the hockey table was last asked for and missing
+    private var nhlaMissed: Date?
     /// The college basketball league index, loaded once per session.
     @Published private(set) var collegeIndex: CollegeIndex?
     /// The soccer index (club ids behind the board's team strings), loaded once per session when the board has soccer rows.
@@ -64,7 +68,7 @@ final class RefData: ObservableObject {
 
     func reset() {
         dvp = [:]; vs = [:]; teamTables = [:]; collegeLogos = [:]; injuries = [:]
-        positions = [:]; properNames = [:]; rankCache = [:]; started = []; nhlLeague = nil; dvpMissed = [:]
+        positions = [:]; properNames = [:]; rankCache = [:]; started = []; nhlLeague = nil; dvpMissed = [:]; nhlAllowed = nil; nhlaMissed = nil
         DefenseNames.shared.clear()
         collegeIndex = nil; collegeTask = nil; CollegeStore.shared.reset()
         soccerIndex = nil; soccerTask = nil; soccerTried = nil
@@ -90,7 +94,9 @@ final class RefData: ObservableObject {
     /// when the football tables were last asked for and missing (the nightly job has not posted them yet)
     private var dvpMissed: [String: Date] = [:]
 
+    /// Hockey has no defense-vs-position table: its rows are graded from `nhla` (see `ensureHockeyGrades`).
     func ensureDvP(_ sport: String) async {
+        if sport == "NHL" { await ensureHockeyGrades(); return }
         guard RefData.dvpSports.contains(sport) else { return }
         let key = sport.lowercased(), tag = "dvp:" + key
         // football's group comes first from the board's player list (roster position), so it is loaded with the tables
@@ -127,6 +133,26 @@ final class RefData: ObservableObject {
         }
         if table == nil || versus == nil { started.remove(tag) }   // let a later screen try again
         if sport == "NFL" { dvpMissed[key] = (table == nil || versus == nil) ? Date() : nil }
+    }
+
+    /// How many tables the board's DVP and GRADE read are loaded: a change means the rows need sorting again.
+    var gradeTablesLoaded: Int { dvp.count + (nhlAllowed == nil ? 0 : 1) }
+
+    /// Loads what a hockey row needs: the board's player list (positions), the league table (club names) and the
+    /// `nhla` table. A missing table is asked for again only every five minutes.
+    func ensureHockeyGrades() async {
+        guard nhlAllowed == nil, !started.contains("nhla") else { return }
+        if let missed = nhlaMissed, Date().timeIntervalSince(missed) < 300 { return }
+        started.insert("nhla")
+        defer { started.remove("nhla") }
+        await ensurePlayers("NHL")
+        await ensureNHL()
+        if let table = try? await API.shared.hockeyAllowed(), !table.teams.isEmpty {
+            nhlAllowed = table
+            nhlaMissed = nil
+        } else {
+            nhlaMissed = Date()
+        }
     }
 
     func ensureTeams(_ sport: String) async {
@@ -311,6 +337,7 @@ final class RefData: ObservableObject {
 
     /// The matchup for a prop: the opponent's rank against this player's position for this stat.
     func matchup(for p: Prop, pos known: String? = nil) -> MatchupInfo? {
+        if p.sport == "NHL" { return hockeyMatchup(for: p) }
         guard RefData.dvpSports.contains(p.sport), let opp = p.oppKey else { return nil }
         guard let pos = known ?? position(of: p.player, sport: p.sport), !pos.isEmpty else { return nil }
         guard let r = rank(sport: p.sport, stat: p.stat, pos: pos, teamKey: opp) else { return nil }

@@ -11,6 +11,9 @@ final class GamePageModel: ObservableObject {
     enum Phase: Equatable { case loading, failed(String), ready }
 
     let args: GamePageArgs
+    /// Set when the page was opened by a game's id alone (a Past Games chip): it belongs to no player, so it shows
+    /// the game and both box scores, with no line of a player's own and no stat to pick.
+    let gameID: String?
     @Published private(set) var phase = Phase.loading
     @Published private(set) var player: GamePlayerTable?
     @Published private(set) var game: GameInfo?
@@ -22,8 +25,19 @@ final class GamePageModel: ObservableObject {
 
     init(args: GamePageArgs) {
         self.args = args
+        gameID = nil
         defs = GameStats.defs(args.sport)
     }
+
+    /// A game found by its id, with no player of its own.
+    init(sport: String, gameID: String) {
+        args = GamePageArgs(sport: sport, player: "", displayName: "", team: "", date: "", opp: "", ha: "", window: "cur",
+                            newer: 0, stat: "", line: nil, lines: [:], info: InfoRef(key: "gamePage", ctx: InfoContext()))
+        self.gameID = gameID
+        defs = GameStats.defs(sport)
+    }
+
+    var playerless: Bool { gameID != nil }
 
     // MARK: Loading
 
@@ -32,7 +46,8 @@ final class GamePageModel: ObservableObject {
         let mine = token
         phase = .loading
         do {
-            let r = try await API.shared.game(args)
+            let r: GameResponse
+            if let gameID { r = try await API.shared.game(sport: args.sport, id: gameID) } else { r = try await API.shared.game(args) }
             guard mine == token else { return }
             player = r.player
             game = r.game
@@ -296,10 +311,16 @@ struct GamePage: View {
 
     @ViewBuilder
     private var content: some View {
-        strip
-        header
+        if m.playerless {
+            if let g = m.game { gameHeader(g) }
+        } else {
+            strip
+            header
+        }
         if let g = m.game {
-            if m.me != nil {
+            if m.playerless {
+                // no player's own line here: the box score is the page
+            } else if m.me != nil {
                 statSection(g)
             } else {
                 Text("Did not play.")
@@ -311,7 +332,7 @@ struct GamePage: View {
             }
             GameBoxScore(game: g, sport: m.args.sport, own: m.args.player, stat: m.args.stat)
                 .padding(.horizontal, 14)
-                .padding(.top, 26)
+                .padding(.top, m.playerless ? 6 : 26)
         } else {
             Text("No game page for this game yet.")
                 .font(.system(size: 15))
@@ -387,6 +408,36 @@ struct GamePage: View {
     }
 
     // MARK: Header
+
+    /// The header of a page with no player: both teams and their scores, how it ended and when.
+    private func gameHeader(_ g: GameInfo) -> some View {
+        func line(_ t: GameSide, won: Bool) -> some View {
+            HStack(spacing: 12) {
+                GameLogo(code: t.ab, sport: m.args.sport, size: 34)
+                Text(t.name.isEmpty ? t.ab : t.name)
+                    .font(.system(size: 19, weight: won ? .bold : .regular))
+                    .foregroundStyle(won ? Theme.text : Theme.mute)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 8)
+                Text("\(t.score)")
+                    .font(.system(size: 28, weight: won ? .bold : .regular)).monospacedDigit()
+                    .foregroundStyle(won ? Theme.text : Theme.mute)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(t.name.isEmpty ? t.ab : t.name), \(t.score)")
+        }
+        let ended = g.end == "OT" || g.end == "SO" ? "Final (\(g.end))" : "Final"
+        return VStack(alignment: .leading, spacing: 10) {
+            line(g.away, won: g.away.score > g.home.score)
+            line(g.home, won: g.home.score > g.away.score)
+            Text([ended, m.dateLine].filter { !$0.isEmpty }.joined(separator: ", "))
+                .font(.system(size: 15)).foregroundStyle(Theme.mute)
+        }
+        .padding(.horizontal, 14)
+        .padding(.top, 14)
+        .padding(.bottom, 8)
+    }
 
     private var teamCode: String { m.myTeam?.ab ?? m.player?.team ?? m.args.team }
 
