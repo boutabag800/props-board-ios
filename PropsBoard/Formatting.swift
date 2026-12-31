@@ -192,7 +192,7 @@ enum Fmt {
         "passing completions": "Pass Completions", "passing interceptions": "Interceptions Thrown",
         "passing longest completion": "Longest Completion", "passing touchdowns": "Passing TDs",
         "passing yards": "Passing Yards", "receiving longest reception": "Longest Reception",
-        "receiving receptions": "Receptions", "receiving yards": "Receiving Yards",
+        "receiving receptions": "Receptions", "receiving targets": "Targets", "receiving yards": "Receiving Yards",
         "rushing + receiving yards": "Rushing + Receiving Yards", "rushing attempts": "Rush Attempts",
         "rushing longest rush": "Longest Rush", "rushing yards": "Rushing Yards", "touchdowns": "Touchdowns",
     ]

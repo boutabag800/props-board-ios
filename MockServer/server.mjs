@@ -21,6 +21,8 @@ import { makeLeaderboard } from './leaderboard.mjs';
 import { makeCollegeApi } from './college.mjs';
 import { makePosRankApi } from './posrank.mjs';
 import { makeGameLogApi } from './gamelog.mjs';
+import { makeMovers, plantStories } from './movers.mjs';
+import { makeNflTables } from './nfl.mjs';
 import { SOCCER, SOCCER_SCHEDULE, SOCCER_SEASON_GAMES, SOCCER_GAP_DAYS, SOCCER_ROLES, SOCCER_NO_NUMBERS, SOCCER_LINE, soccerLeague, soccerPool, soccerBase, soccerGame, soccerKey, makeSoccerApi } from './soccer.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SEED = JSON.parse(fs.readFileSync(path.join(HERE, 'seed.json'), 'utf8'));
@@ -148,6 +150,7 @@ for (const g of SCHEDULE) {
   const a = team(g.sport, g.away), h = team(g.sport, g.home);
   buildTeam(g.sport, a, h); buildTeam(g.sport, h, a);
 }
+plantStories({ PLAYERS, rng, combos });   // a few players' newest games, so every Market Movers list has rows (movers.mjs)
 const findPlayer = (name, sport) => PLAYERS.find(p => p.name === name && (!sport || p.sport === sport));
 
 // ---------- props ----------
@@ -296,7 +299,9 @@ function teamTable() {
   }
   return { games: 478, teams, divs };
 }
-const DVP = { nba: dvpTable(), nbavs: vsTable(), nbateam: teamTable(), logos: { NCAAB: { COR: '172', WASH: '264', 'n:cornellbigred': '172', 'n:washington': '264' }, WNCAAB: {} } };
+const NFLT = makeNflTables({ PLAYERS, rng, round1 });   // football defense tables: see nfl.mjs
+let nflTables = true;               // test helper: when off, the football tables are missing, as before the nightly job has posted them (see /__dvp)
+const DVP = { nba: dvpTable(), nbavs: vsTable(), nfl: NFLT.nfl, nflvs: NFLT.nflvs, nbateam: teamTable(), logos: { NCAAB: { COR: '172', WASH: '264', 'n:cornellbigred': '172', 'n:washington': '264' }, WNCAAB: {} } };
 
 // ---------- http ----------
 const send = (res, code, body, headers = {}) => { const s = JSON.stringify(body); res.writeHead(code, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers }); res.end(s); };
@@ -655,6 +660,7 @@ function nhlZones(q) {
 // ordinary account sees it. Everything else about accounts is in discord.mjs.
 const IS_ADMIN = process.env.MOCK_ADMIN !== '0';
 const D = makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey });
+const M = makeMovers({ PLAYERS, ROWS, rng, hash, american, implied, START });   // /api/movers and its helper: see movers.mjs
 const L = makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT });   // the leaderboard, slips, locks, search and its clock: see leaderboard.mjs
 
 const server = http.createServer(async (req, res) => {
@@ -663,6 +669,7 @@ const server = http.createServer(async (req, res) => {
 
   if (await D.publicRoute(req, res, u)) return;   // sign-in, the made-up Discord, its test helpers and pictures
   if (await L.publicRoute(req, res, u)) return;   // /__lb and /__clock
+  if (M.helper(route, q, send, res)) return;   // /__movers?empty=&history=
   if (route === '/__failwatch') { failWatch = Number(q.get('n')) || 1; return send(res, 200, { ok: true, note: `the next ${failWatch} watchlist save(s) will be refused (test helper)` }); }
   if (route === '/__short') {
     shortSeason = Math.max(0, Math.floor(Number(q.get('n')) || 0));
@@ -671,6 +678,10 @@ const server = http.createServer(async (req, res) => {
   if (route === '/__nosoccer') {
     noSoccerTables = q.get('on') !== '0';
     return send(res, 200, { ok: true, note: noSoccerTables ? 'the soccer tables are missing (test helper)' : 'the soccer tables are back (test helper)' });
+  }
+  if (route === '/__dvp') {
+    nflTables = q.get('nfl') !== '0';
+    return send(res, 200, { ok: true, note: nflTables ? 'the football defense tables are present (test helper)' : 'the football defense tables are missing (test helper)' });
   }
   if (route === '/__empty') {
     emptyBoard = q.get('on') !== '0';
@@ -713,10 +724,17 @@ const server = http.createServer(async (req, res) => {
     case '/api/players': {   // who is on the board in one sport, as [name, team] pairs, like the site
       const seen = new Map();
       if (!emptyBoard) for (const r of ROWS) if (r.sport === q.get('sport') && !seen.has(r.player)) seen.set(r.player, r.team);
-      return send(res, 200, { players: [...seen.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1) });
+      // football also sends the roster position as a third item; "" for a few players, so the app's fallbacks are used (see nfl.mjs)
+      const list = [...seen.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1);
+      return send(res, 200, { players: q.get('sport') === 'NFL' ? list.map(([n, t]) => [n, t, NFLT.rosterPos(n)]) : list });
     }
     case '/api/games': return send(res, 200, { games: SCHEDULE.filter(g => g.sport === q.get('sport')).flatMap(g => [g.away, g.home].map(t => ({ game: g.game, game_time: g.t, team: t }))) });
-    case '/api/detail': return send(res, 200, detail(q));
+    case '/api/detail': M.noteOpen(user, q); return send(res, 200, detail(q));   // an open counts for Most Researched
+    case '/api/movers': {   // Market Movers (props-board-site/tests/movers_contract.md, section 2)
+      if (M.failing()) return send(res, 404, { error: 'Not found' });   // /__movers?fail=1: a server without the route
+      if (!q.get('sport')) return send(res, 400, { error: 'missing params' });
+      return send(res, 200, M.answer(q.get('sport'), emptyBoard, q.get('all') === '1'));
+    }
     case '/api/gamelog': {   // every game of a player's season, one list per stat (props-board-site/tests/gamelog_contract.md, section 1)
       if (!q.get('player') || !q.get('sport')) return send(res, 400, { error: 'missing params' });
       return send(res, 200, gameLogApi.answer(q.get('player'), q.get('sport')));
@@ -728,6 +746,7 @@ const server = http.createServer(async (req, res) => {
     case '/api/zones': return send(res, 200, norm(q.get('player')).startsWith('nhl') || norm(q.get('opp')).startsWith('nhl') ? nhlZones(q) : zones(q));
     case '/api/lineup': return send(res, 200, lineup(q));
     case '/api/dvp': {
+      if (!nflTables && /^nfl(vs)?$/.test(String(q.get('sport')))) return send(res, 200, { dvp: null });   // /__dvp?nfl=0
       const sp = q.get('sport'), real = collegeReal(sp), cb = real !== undefined ? real : collegeApi(sp);   // cbx and cbt<team>: the college tables
       const sr = soccerReal(sp), sc0 = sr !== undefined ? sr : soccerApi(sp), sc = noSoccerTables && sc0 !== undefined ? null : sc0;                               // scx and scp<sport><player>: the soccer tables
       const pr = posRankApi(sp);                                                                                                                                  // nhlr<c|l|r|d|g>: the NHL position tables

@@ -216,7 +216,7 @@
         },
         {
           "h": "Overall Grade",
-          "t": "The line under it gives the grade across points, rebounds and assists together, for the same position group."
+          "t": "The line under it gives the grade across the position group's three main stats together."
         },
         {
           "h": "Past Games",
@@ -238,7 +238,7 @@
         },
         {
           "h": "Overall And By Position",
-          "t": "Overall is what it allows to all players. The other tabs are what each position group puts up against it; the card opens on {last}'s own group."
+          "t": "Each tab is what a position group puts up against it; the card opens on {last}'s own group. Where there is an Overall tab, it is what the defense allows to all players."
         },
         {
           "h": "Rank And Color",

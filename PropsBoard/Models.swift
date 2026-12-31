@@ -346,6 +346,10 @@ struct OppStatRow: Decodable, Hashable {
     let val: Double
     let mt: String
 
+    init(player: String, val: Double, mt: String) {
+        self.player = player; self.val = val; self.mt = mt
+    }
+
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
         guard let v = c.num("val") else {
@@ -457,6 +461,9 @@ struct DvPTable: Decodable {
 
 /// What one player did against a given defence.
 struct VsGame: Decodable, Hashable {
+    static let statNames = ["points", "rebounds", "assists", "threePointersMade", "steals", "blocks"]
+        + DefenseGroups.football.statKeys.sorted()
+
     let name: String
     let team: String
     let date: String
@@ -470,7 +477,8 @@ struct VsGame: Decodable, Hashable {
         date = c.str("d") ?? ""
         minutes = c.num("m") ?? 0
         var s: [String: Double] = [:]
-        for k in ["points", "rebounds", "assists", "threePointersMade", "steals", "blocks"] {
+        // basketball's six stats and football's thirteen; a stat a row does not carry is zero for that player
+        for k in VsGame.statNames {
             if let v = c.num(k) { s[k] = v }
         }
         stats = s
@@ -677,13 +685,34 @@ struct InjuryItem: Decodable, Hashable {
     let name: String
     let status: String
     let comment: String
+    /// when the report was made (Market Movers lists the newest first)
+    let date: Date?
+    /// "PG", "C": empty when the feed does not say
+    let pos: String
+    /// the short reason, "Right Knee": empty when the feed does not say
+    let reason: String
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
         status = c.str("status") ?? ""
         comment = c.str("shortComment") ?? ""
+        date = Fmt.parseISO(c.str("date"))
         let athlete = try? c.nestedContainer(keyedBy: AnyKey.self, forKey: AnyKey("athlete"))
         name = athlete?.str("displayName") ?? "?"
+        if let p = athlete?.str("position") {
+            pos = p
+        } else if let pc = try? athlete?.nestedContainer(keyedBy: AnyKey.self, forKey: AnyKey("position")) {
+            pos = pc.str("abbreviation") ?? ""
+        } else {
+            pos = ""
+        }
+        if let d = try? c.nestedContainer(keyedBy: AnyKey.self, forKey: AnyKey("details")) {
+            let side = d.str("side").flatMap { $0 == "Not Specified" ? nil : $0 }
+            let part = [side, d.str("type")].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " ")
+            reason = part.isEmpty ? (d.str("detail") ?? "") : part
+        } else {
+            reason = ""
+        }
     }
 }
 
@@ -897,7 +926,7 @@ struct AdminChannel: Decodable, Identifiable, Hashable {
     var on: Bool
     /// False when the bot is missing Manage Webhooks there, so people could read but not post.
     let send: Bool
-    /// Ids of the roles this channel is limited to inside Props Board; empty means everyone who can see it in Discord.
+    /// Ids of the roles this channel is limited to inside Props Bag; empty means everyone who can see it in Discord.
     var view: [String]
     /// True when a role it was limited to has since been deleted in Discord.
     let lost: Bool

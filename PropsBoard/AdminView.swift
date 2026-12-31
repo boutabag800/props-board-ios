@@ -709,7 +709,7 @@ struct AdminView: View {
 
     /// Every sentence and label of the Who Can View part of the card, in one place for proofreading.
     private enum ChannelText {
-        static let note = "People see a channel here only if they can see it in Discord. Who Can View narrows that to the roles you tick, in Props Board only: nothing changes in Discord."
+        static let note = "People see a channel here only if they can see it in Discord. Who Can View narrows that to the roles you tick, in Props Bag only: nothing changes in Discord."
         static let label = "Who Can View:"
         static let everyone = "Everyone"
         static let nobody = "Nobody. Its role was deleted in Discord."

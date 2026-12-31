@@ -13,34 +13,16 @@ struct MatchupCard: View {
     @ObservedObject var m: DetailModel
     @EnvironmentObject private var ref: RefData
 
-    private struct RankRow: Identifiable {
-        let id: String
-        let label: String
-        let rank: Int
-        let count: Int
-    }
-
-    private static let stats = [("points", "Points"), ("rebounds", "Rebounds"), ("assists", "Assists"),
-                                ("threePointersMade", "3-pointers"), ("blocks", "Blocks"), ("steals", "Steals")]
-
-    private func rows(_ opp: String, _ pos: String) -> [RankRow] {
-        MatchupCard.stats.compactMap { key, label in
-            ref.rank(sport: m.row.sport, stat: key, pos: pos, teamKey: opp)
-                .map { RankRow(id: key, label: label, rank: $0.rank, count: $0.count) }
-        }
-    }
-
     var body: some View {
-        if let opp = m.row.oppKey, let pos = m.position,
+        if let opp = m.row.oppKey, let pos = m.position, let spec = DefenseGroups.spec(m.row.sport),
            let table = ref.dvp[m.row.sport.lowercased()], table.teams[opp] != nil {
-            let ranks = rows(opp, pos)
-            let core = ranks.filter { ["points", "rebounds", "assists"].contains($0.id) }
             // The big grade is for this prop's own stat and side, so it matches the board.
-            // The overall grade (points, rebounds and assists together) is quoted underneath.
+            // The overall grade (the group's three main stats together) is quoted underneath.
             let own = m.matchup
-            let overall = core.isEmpty ? nil : MatchupInfo(pos: pos, oppKey: opp, rank: Int(Fmt.mean(core.map { Double($0.rank) }).rounded()), count: core[0].count, value: 0)
-            let grade = (own ?? overall)?.grade(for: m.side) ?? "–"
-            let group = pos == "G" ? "guards" : pos == "F" ? "forwards" : "centers"
+            let overall = MatchupCard.overall(m, ref)
+            // the same matchup the small tile on the main card grades (`graded`), so the two letters always agree
+            let grade = MatchupCard.graded(m, ref)?.grade(for: m.side) ?? "–"
+            let group = spec.word(pos)
             let oppName = Teams.display(opp, sport: m.row.sport)
 
             VStack(alignment: .leading, spacing: 12) {
@@ -65,11 +47,11 @@ struct MatchupCard: View {
                 .foregroundStyle(Theme.text)
 
                 if own != nil, let overall {
-                    note("Graded for \(Fmt.prettyStat(m.row.stat)) on the \(m.side.label.lowercased()). Across points, rebounds and assists together, \(oppName) is \(overall.grade(for: m.side)) for \(group).")
+                    note("Graded for \(Fmt.prettyStat(m.row.stat)) on the \(m.side.label.lowercased()). Across \(spec.mainList(pos)) together, \(oppName) is \(overall.grade(for: m.side)) for \(group).")
                 }
 
                 // The ranks behind the grade, for every position and for the team as a whole, are in the
-                // defense card that follows this one.
+                // defense card further down the screen.
                 if let recent = table.recent[opp], !recent.isEmpty {
                     Text("\(oppName) Past Games").font(.system(size: 13, weight: .semibold)).foregroundStyle(Theme.text)
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -97,6 +79,76 @@ struct MatchupCard: View {
     }
 }
 
+extension MatchupCard {
+    /// The group's three main stats together: the mean rank, nil when the tables rank none of them for this player and opponent.
+    static func overall(_ m: DetailModel, _ ref: RefData) -> MatchupInfo? {
+        guard let opp = m.row.oppKey, let pos = m.position, let spec = DefenseGroups.spec(m.row.sport) else { return nil }
+        let core = (spec.mainStats[pos] ?? []).compactMap { ref.rank(sport: m.row.sport, stat: $0, pos: pos, teamKey: opp) }
+        guard let first = core.first else { return nil }
+        return MatchupInfo(pos: pos, oppKey: opp, rank: Int(Fmt.mean(core.map { Double($0.rank) }).rounded()), count: first.count, value: 0)
+    }
+
+    /// The matchup this card grades: the prop's own stat when the defense tables rank it, else the group's three main
+    /// stats together. nil when the tables have nothing for this player and opponent. The ONE place the letter is decided:
+    /// the Matchup Overview card and the main card's Matchup tile both read it.
+    static func graded(_ m: DetailModel, _ ref: RefData) -> MatchupInfo? {
+        guard let opp = m.row.oppKey, m.position != nil,
+              let table = ref.dvp[m.row.sport.lowercased()], table.teams[opp] != nil else { return nil }
+        if let own = m.matchup { return own }
+        return overall(m, ref)
+    }
+}
+
+/// The matchup grade on the main card, for a sport graded from the defense-vs-position tables: the letter the
+/// Matchup Overview card prints, in the ring tile hockey and college use. A tap brings that card into view.
+struct DefenseMatchupTile: View {
+    let info: MatchupInfo
+    let side: Side
+    let action: () -> Void
+
+    private var grade: String { info.grade(for: side) }
+    /// the rank as the side on screen sees it: a weak defense (high rank) fills the ring for an Over
+    private var fill: Double { Double(side == .under ? info.count + 1 - info.rank : info.rank) / Double(max(info.count, 1)) }
+    private var color: Color {
+        switch grade.first {
+        case "A", "B": return Theme.good
+        case "C": return Theme.mid
+        case "D", "F": return Theme.bad
+        default: return Theme.mute
+        }
+    }
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                ZStack {
+                    Circle().stroke(Theme.mute.opacity(0.25), lineWidth: 4)
+                    Circle().trim(from: 0, to: min(max(fill, 0), 1))
+                        .stroke(color, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Text(grade).font(.system(size: 15, weight: .bold)).foregroundStyle(Theme.text)
+                }
+                .frame(width: 38, height: 38)
+                HStack(spacing: 2) {
+                    Text("Matchup")
+                    Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold))
+                }
+                .font(.system(size: 11, weight: .medium)).foregroundStyle(Theme.mute)
+            }
+            .padding(.horizontal, 9)
+            .padding(.vertical, 8)
+            .background(Theme.chip, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(Theme.line.opacity(0.5), lineWidth: 1))
+            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Matchup grade \(grade). Shows the Matchup Overview card.")
+        .accessibilityAddTraits(.isButton)
+        .accessibilityIdentifier("matchup.grade.tile")
+    }
+}
+
 // MARK: - Key defense tool
 
 /// How the opponent defends the stats behind this prop. One tab for the team as a whole and one
@@ -109,15 +161,6 @@ struct DefenseToolCard: View {
     @State private var picked: String?
 
     private static let overallTab = "Overall"
-    private static let base: [(key: String, label: String)] = [
-        ("points", "Points"), ("rebounds", "Rebounds"), ("assists", "Assists"),
-        ("threePointersMade", "Three Pointers Made"), ("steals", "Steals"), ("blocks", "Blocks"),
-    ]
-    /// Tab order. The tables group players as guards, forwards and centers; finer positions are
-    /// shown the same way if the tables ever carry them.
-    private static let order = ["PG", "SG", "G", "SF", "PF", "F", "C"]
-    private static let groupNames = ["G": "guards", "F": "forwards", "C": "centers", "PG": "point guards", "SG": "shooting guards",
-                                     "SF": "small forwards", "PF": "power forwards"]
 
     private struct Row: Identifiable {
         let id: String
@@ -129,20 +172,20 @@ struct DefenseToolCard: View {
         let own: Bool
     }
 
-    private func rows(_ opp: String, _ tab: String) -> [Row] {
+    private func rows(_ opp: String, _ tab: String, _ spec: DefenseSpec) -> [Row] {
         let sport = m.row.sport
         func find(_ stat: String) -> (rank: Int, count: Int, value: Double)? {
             tab == Self.overallTab ? ref.overall(sport: sport, stat: stat, teamKey: opp)
                                    : ref.rank(sport: sport, stat: stat, pos: tab, teamKey: opp)
         }
-        let parts = m.row.stat.split(separator: "+").map(String.init)
-        let covered = !parts.isEmpty && parts.allSatisfy { RefData.statKeys.contains($0) }
+        let parts = spec.parts(m.row.stat)
+        let covered = !parts.isEmpty && parts.allSatisfy { spec.statKeys.contains($0) }
         var own: [Row] = [], rest: [Row] = []
         // a combined prop leads with the combined number, then the stats it is made of
         if covered, parts.count > 1, let r = find(m.row.stat) {
             own.append(Row(id: m.row.stat, label: "\(Fmt.prettyStat(m.row.stat)) Allowed", rank: r.rank, count: r.count, value: r.value, own: true))
         }
-        for (key, label) in Self.base {
+        for (key, label) in spec.rows(for: tab).map({ ($0.key, $0.label) }) {
             guard let r = find(key) else { continue }
             let mine = covered && parts.contains(key)
             let row = Row(id: key, label: "\(label) Allowed", rank: r.rank, count: r.count, value: r.value, own: mine)
@@ -159,19 +202,20 @@ struct DefenseToolCard: View {
     }
 
     var body: some View {
-        if let opp = m.row.oppKey, let table = ref.dvp[m.row.sport.lowercased()], let byPos = table.teams[opp] {
-            let positions = Self.order.filter { byPos[$0] != nil }
-            let tabs = [Self.overallTab] + positions
+        if let opp = m.row.oppKey, let spec = DefenseGroups.spec(m.row.sport),
+           let table = ref.dvp[m.row.sport.lowercased()], let byPos = table.teams[opp], spec.hasOverall || !byPos.isEmpty {
+            let positions = spec.tabOrder.filter { byPos[$0] != nil }
+            let tabs = (spec.hasOverall ? [Self.overallTab] : []) + positions
             let own = m.position.flatMap { positions.contains($0) ? $0 : nil }
-            let current = picked.flatMap { tabs.contains($0) ? $0 : nil } ?? own ?? Self.overallTab
-            let list = rows(opp, current)
+            let current = picked.flatMap { tabs.contains($0) ? $0 : nil } ?? own ?? tabs.first ?? Self.overallTab
+            let list = rows(opp, current, spec)
             let oppName = Teams.display(opp, sport: m.row.sport)
 
             VStack(alignment: .leading, spacing: 8) {
                 CardTitle(text: "Key \(oppName) \(Fmt.prettyStat(m.row.stat)) Defense", info: m.info("defense"))
                 UnderlineTabs(tabs: tabs.map { tab in
                                   TextTab(id: tab, title: tab == Self.overallTab ? tab : "vs \(tab)",
-                                          spoken: tab == Self.overallTab ? "Overall" : "Versus \(Self.groupNames[tab] ?? tab)")
+                                          spoken: tab == Self.overallTab ? "Overall" : "Versus \(spec.words[tab] ?? tab)")
                               },
                               selection: current, size: 14, spacing: 18, inset: 2) { picked = $0 }
                 VStack(spacing: 0) {
@@ -209,7 +253,7 @@ struct DefenseToolCard: View {
 
                 note(current == Self.overallTab
                      ? "What \(oppName) allows per game to all players, over \(table.games) league games this season. Rank 1 allows the fewest. Green helps the \(m.side.label), red works against it."
-                     : "What \(Self.groupNames[current] ?? current) put up per game against \(oppName). Rank 1 allows the fewest. Green helps the \(m.side.label), red works against it.")
+                     : "What \(spec.words[current] ?? current) put up per game against \(oppName). Rank 1 allows the fewest. Green helps the \(m.side.label), red works against it.")
             }
             .card()
         }
@@ -220,6 +264,21 @@ struct DefenseToolCard: View {
 
 struct OppStatCard: View {
     @ObservedObject var m: DetailModel
+    @EnvironmentObject private var ref: RefData
+
+    /// Football: the most recent players of this player's group against the defense, from the vs table (`dvp:nflvs`),
+    /// with the prop's own stat as the number. nil when the table is not there, or the stat is not one it carries.
+    private var footballRows: (rows: [OppStatRow], group: String)? {
+        guard m.row.sport == "NFL", let opp = m.row.oppKey, let pos = m.position,
+              DefenseGroups.football.statKeys.contains(m.row.stat),
+              let games = ref.vs["nfl"]?.vs[opp]?[pos] else { return nil }
+        let rows = games.filter { Fmt.norm($0.name) != Fmt.norm(m.row.player) }.prefix(12).map { g -> OppStatRow in
+            let d = g.date.split(separator: "-")
+            let tag = d.count == 3 ? "\(Int(d[1]) ?? 0)/\(Int(d[2]) ?? 0)|vs|\(opp)" : "|vs|\(opp)"
+            return OppStatRow(player: g.name, val: g.stats[m.row.stat] ?? 0, mt: tag)
+        }
+        return rows.isEmpty ? nil : (Array(rows), pos)
+    }
 
     /// the card names the opponent its own way
     private func oppInfo(_ name: String) -> InfoRef {
@@ -229,20 +288,22 @@ struct OppStatCard: View {
     }
 
     var body: some View {
-        let others = m.opp.rows.filter { $0.player != m.row.player }
+        let fb = footballRows
+        let others = fb?.rows ?? m.opp.rows.filter { $0.player != m.row.player }
         if !others.isEmpty, m.row.line != nil {
             let sport = m.row.sport
             let rows = others
                 .sorted { (Fmt.seasonDate($0.mt, sport: sport) ?? .distantPast) > (Fmt.seasonDate($1.mt, sport: sport) ?? .distantPast) }
                 .prefix(8)
-            let n = Int(m.opp.n ?? Double(others.count))
-            let avg = m.opp.avg ?? Fmt.mean(others.map(\.val))
-            let beat = Int((m.side == .under ? m.opp.under : m.opp.over) ?? Double(others.filter { m.wins($0.val) }.count))
+            let n = fb != nil ? others.count : Int(m.opp.n ?? Double(others.count))
+            let avg = fb != nil ? Fmt.mean(others.map(\.val)) : (m.opp.avg ?? Fmt.mean(others.map(\.val)))
+            let beat = fb != nil ? others.filter { m.wins($0.val) }.count : Int((m.side == .under ? m.opp.under : m.opp.over) ?? Double(others.filter { m.wins($0.val) }.count))
             let oppName = !m.opp.opp.isEmpty ? Teams.display(m.opp.opp, sport: sport) : (m.row.oppKey.map { Teams.display($0, sport: sport) } ?? m.row.opp.capitalized)
             let stat = Fmt.prettyStat(m.row.stat)
 
             VStack(alignment: .leading, spacing: 8) {
-                CardTitle(text: "How \(oppName) has defended \(stat)", info: oppInfo(oppName))
+                // the info card explains the season list, which the football list is not: no info button there
+                CardTitle(text: "How \(oppName) has defended \(stat)", info: fb == nil ? oppInfo(oppName) : nil)
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
                     HStack {
                         PlayerLink(r.player, sport: sport, stat: m.row.stat, own: m.row.player) { _ in
@@ -265,7 +326,13 @@ struct OppStatCard: View {
                             .frame(width: 18)
                     }
                 }
-                note("\(n) player-games against \(oppName) this season, averaging \(Fmt.f1(avg)). \(beat) of them (\(Int((100 * Double(beat) / Double(max(n, 1))).rounded()))%) cleared \(m.row.lineText) on the \(m.side.label.lowercased()). The list shows the most recent; the totals cover every game. Measured against this prop's line, because past lines for other players aren't stored.")
+                if let fb {
+                    // counted from exactly the rows shown
+                    note(FootballNote.text(values: rows.map(\.val), win: { m.wins($0) }, over: m.side == .over, line: m.row.lineText,
+                                           opp: oppName, group: DefenseGroups.football.word(fb.group)))
+                } else {
+                    note("\(n) player-games against \(oppName) this season, averaging \(Fmt.f1(avg)). \(beat) of them (\(Int((100 * Double(beat) / Double(max(n, 1))).rounded()))%) cleared \(m.row.lineText) on the \(m.side.label.lowercased()). The list shows the most recent; the totals cover every game. Measured against this prop's line, because past lines for other players aren't stored.")
+                }
             }
             .card()
         }

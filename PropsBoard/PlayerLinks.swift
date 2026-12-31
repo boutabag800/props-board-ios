@@ -8,16 +8,20 @@ import SwiftUI
 struct BoardPlayer: Hashable, Decodable {
     let name: String
     let team: String
+    /// the roster position (football's list sends it as a third item); "" when the server has none or does not settle it
+    let position: String
 
-    init(name: String, team: String) {
+    init(name: String, team: String, position: String = "") {
         self.name = name
         self.team = team
+        self.position = position
     }
 
     init(from decoder: Decoder) throws {
         var c = try decoder.unkeyedContainer()
         name = try c.decode(String.self)
         team = (try? c.decode(String.self)) ?? ""
+        position = (try? c.decode(String.self)) ?? ""
     }
 }
 

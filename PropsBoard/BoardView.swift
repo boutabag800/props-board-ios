@@ -98,7 +98,7 @@ struct BoardView: View {
                 .padding(.bottom, 24)
             }
             .background(Theme.bg.ignoresSafeArea())
-            .navigationTitle("Props Board")
+            .navigationTitle("Props Bag")
             .searchable(text: $search.text, placement: .navigationBarDrawer(displayMode: .always), prompt: "Search Players")
             .autocorrectionDisabled()
             .textInputAutocapitalization(.never)
@@ -134,8 +134,34 @@ struct BoardView: View {
                     .accessibilityLabel(board.filters.activeCount > 0 ? "Filters, \(board.filters.activeCount) on" : "Filters")
                     .accessibilityIdentifier("board.filters")
                 }
+                // From iOS 26 the large title area can hold a view: the Props Bag mark sits to the left of the name.
+                // Older systems keep the plain large title.
+                if #available(iOS 26.0, *) {
+                    ToolbarItem(placement: .largeTitle) { brandTitle }
+                }
             }
         }
+    }
+
+    /// The screen's large title with the Props Bag mark to its left.
+    private var brandTitle: some View {
+        HStack(spacing: 10) {
+            Image("PropsBagLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 44, height: 44)
+                .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.line.opacity(0.6), lineWidth: 1))
+                .accessibilityHidden(true)
+            Text("Props Bag")
+                .font(.largeTitle.bold())
+                .foregroundStyle(Theme.text)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
     }
 
     /// Shows the player's props: the sport tab switches and the box holds the full name.

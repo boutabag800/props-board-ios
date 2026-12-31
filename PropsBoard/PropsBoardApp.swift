@@ -138,14 +138,15 @@ struct LoginView: View {
             Theme.bg.ignoresSafeArea()
             ScrollView {
                 VStack(spacing: 14) {
-                    Image(systemName: "chart.bar.fill")
-                        .font(.system(size: 30, weight: .bold))
-                        .foregroundStyle(Theme.onAccent)
-                        .frame(width: 64, height: 64)
-                        .background(Theme.accent, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    Text("Props Board")
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(Theme.text)
+                    // the Props Bag mark, cut to the shape of the home screen icon; the name is part of the picture
+                    Image("PropsBagLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 168, height: 168)
+                        .clipShape(RoundedRectangle(cornerRadius: 38, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 38, style: .continuous).stroke(Theme.line.opacity(0.6), lineWidth: 1))
+                        .accessibilityLabel("Props Bag")
+                        .accessibilityAddTraits(.isHeader)
 
                     if session.config.discord { discordSection }
 
@@ -178,7 +179,7 @@ struct LoginView: View {
                     }
 
                     if !session.config.discord {
-                        Text("Use the same username and password as the Props Board website. Need an account? Request one on the website and the admin will approve it.")
+                        Text("Use the same username and password as on the website. Need an account? Request one on the website and the admin will approve it.")
                             .font(.system(size: 12))
                             .foregroundStyle(Theme.mute)
                             .multilineTextAlignment(.center)
@@ -378,7 +379,7 @@ struct SettingsView: View {
                 } header: {
                     Text("Data")
                 } footer: {
-                    Text("Game times are shown in Central time. Lines and hit rates come from your Props Board server; injuries come from ESPN's public feed.")
+                    Text("Game times are shown in Central time. Lines and hit rates come from your Props Bag server; injuries come from ESPN's public feed.")
                 }
                 Section {
                     Text("Props is a research tool. It doesn't place bets, hold money or connect to a sportsbook. My Picks are the props you star: they are saved with your account, and the website shows the same list as its watchlist.")
@@ -390,7 +391,7 @@ struct SettingsView: View {
             .background(Theme.bg)
             .navigationTitle("Settings")
             .sheet(isPresented: $showOlder) { LinkAccountSheet() }
-            .confirmationDialog("Log out of Props Board?", isPresented: $confirmLogout, titleVisibility: .visible) {
+            .confirmationDialog("Log out of Props Bag?", isPresented: $confirmLogout, titleVisibility: .visible) {
                 Button("Log Out", role: .destructive) { Task { await session.logout() } }
                 Button("Cancel", role: .cancel) {}
             }

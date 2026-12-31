@@ -86,7 +86,10 @@ final class DetailModel: ObservableObject {
         if row.sport == "NCAAB", let p = college?.pos { return p }
         if Soccer.isSport(row.sport), let p = soccer?.pos, !p.isEmpty { return p }
         if let p = card.flatMap({ DetailModel.posMap[$0.pos.uppercased()] }) { return p }
-        return RefData.shared.position(of: row.player, sport: row.sport)
+        if let p = RefData.shared.position(of: row.player, sport: row.sport) { return p }
+        // football: the roster position in the projected depth chart (QB; RB or FB as RB; WR; TE; anything else none)
+        if row.sport == "NFL", RefData.shared.rosterPosition(of: row.player) == nil, let tag = positionTag { return DefenseGroups.footballGroup(fromRoster: tag) }
+        return nil
     }
 
     var matchup: MatchupInfo? { RefData.shared.matchup(for: row, pos: position) }

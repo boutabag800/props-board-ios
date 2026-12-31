@@ -79,10 +79,25 @@ extension Prop {
 
     /// The opponent as the defence tables key it (NBA only): "nuggets" -> "DEN".
     var oppKey: String? {
+        if sport == "NFL" { return footballOppKey }
         guard sport == "NBA" else { return nil }
         if let k = Teams.nbaNick[opp.lowercased()] { return k }
         let s = sides, mine = Teams.dataKey(team)
         let keys = [s.away, s.home].compactMap { Teams.nbaNick[Fmt.lastToken($0)] }
+        return keys.first { $0 != mine }
+    }
+
+    /// Football: the opponent's key through the defense table's `names` map (nil until the table has loaded). The
+    /// opponent's side of the game title is matched by its full name first and its nickname second, never by the
+    /// city alone (two clubs share Los Angeles and two share New York).
+    private var footballOppKey: String? {
+        let d = DefenseNames.shared, s = sides
+        let me = opp.lowercased()
+        let oppSide = Fmt.lastToken(s.home) == me ? s.home : Fmt.lastToken(s.away) == me ? s.away : nil
+        if let side = oppSide, let k = d.key("nfl", side) ?? d.key("nfl", Fmt.lastToken(side)) { return k }
+        if !me.isEmpty, let k = d.key("nfl", me) { return k }
+        let mine = Teams.dataKey(team)
+        let keys = [s.away, s.home].compactMap { d.key("nfl", $0) ?? d.key("nfl", Fmt.lastToken($0)) }
         return keys.first { $0 != mine }
     }
 

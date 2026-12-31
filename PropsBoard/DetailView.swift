@@ -25,6 +25,8 @@ struct DetailView: View {
 
     /// the first card of the screen, where a tap in Also Trending brings the screen back to
     private static let topID = "detail.top"
+    /// the Matchup Overview card, where the main card's Matchup tile scrolls to
+    private static let matchupID = "detail.matchup"
 
     init(row: Prop, side: Side, siblings: [Prop]) {
         _m = StateObject(wrappedValue: DetailModel(row: row, side: side))
@@ -72,8 +74,15 @@ struct DetailView: View {
         ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 12) {
-                StatisticsCard(m: m, siblings: siblings, onMatchup: { showMatchup = true }, onPosRank: { showPosRank = true }, onGame: { openGame($0, bar: $1) })
+                StatisticsCard(m: m, siblings: siblings, onMatchup: {
+                    // hockey and college have a Matchup page; elsewhere the tile brings the Matchup Overview card into view
+                    if m.row.sport == "NHL" || m.row.sport == "NCAAB" { showMatchup = true }
+                    else { withAnimation { proxy.scrollTo(DetailView.matchupID, anchor: .top) } }
+                }, onPosRank: { showPosRank = true }, onGame: { openGame($0, bar: $1) })
                     .id(DetailView.topID)
+                // Matchup Overview sits right under the main card, above Also Trending, on every sport's card that has it
+                MatchupCard(m: m)
+                    .id(DetailView.matchupID)
                 AlsoTrendingCard(m: m, siblings: siblings) { prop, side in
                     m.show(prop, side: side)
                     withAnimation { proxy.scrollTo(DetailView.topID, anchor: .top) }
@@ -88,10 +97,10 @@ struct DetailView: View {
                 }
                 ShotChartCard(m: m)
                 MatchupInsightsCard(m: m)
-                BooksCard(m: m)
-                MatchupCard(m: m)
                 DefenseToolCard(m: m)
                 OppStatCard(m: m)
+                // the books sit right above Line Movement on every sport's card: prices, then how they moved
+                BooksCard(m: m)
                 LineMoveCard(m: m)
                 TrendsCard(m: m)
                 PlayedCard(m: m)
@@ -427,6 +436,10 @@ struct StatisticsCard: View {
             if m.row.sport == "NHL", let h = m.hockey { return AnyView(HockeyMatchupTile(m: m, h: h, action: onMatchup)) }
             if m.row.sport == "NCAAB", let c = m.college, c.tileGrade(prop: m.row.stat, over: m.side == .over) != nil {
                 return AnyView(CollegeMatchupTile(m: m, c: c, action: onMatchup))
+            }
+            // every other sport the defense tables grade (basketball): the Matchup Overview card's own letter
+            if m.row.sport != "NCAAB", let info = MatchupCard.graded(m, ref) {
+                return AnyView(DefenseMatchupTile(info: info, side: m.side, action: onMatchup))
             }
             return nil
         }()

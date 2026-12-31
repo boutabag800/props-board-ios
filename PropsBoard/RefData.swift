@@ -30,7 +30,7 @@ final class RefData: ObservableObject {
     static let shared = RefData()
 
     /// Leagues the API has defence-vs-position tables for.
-    static let dvpSports: Set<String> = ["NBA"]
+    static let dvpSports: Set<String> = ["NBA", "NFL"]
     /// Leagues the API has team records and league rankings for.
     static let teamSports: Set<String> = ["NBA"]
     static let statKeys: Set<String> = ["points", "rebounds", "assists", "threePointersMade", "steals", "blocks"]
@@ -64,7 +64,8 @@ final class RefData: ObservableObject {
 
     func reset() {
         dvp = [:]; vs = [:]; teamTables = [:]; collegeLogos = [:]; injuries = [:]
-        positions = [:]; properNames = [:]; rankCache = [:]; started = []; nhlLeague = nil
+        positions = [:]; properNames = [:]; rankCache = [:]; started = []; nhlLeague = nil; dvpMissed = [:]
+        DefenseNames.shared.clear()
         collegeIndex = nil; collegeTask = nil; CollegeStore.shared.reset()
         soccerIndex = nil; soccerTask = nil; soccerTried = nil
         boardPlayers = [:]; playersFailed = [:]
@@ -86,10 +87,17 @@ final class RefData: ObservableObject {
         started.remove(tag)
     }
 
+    /// when the football tables were last asked for and missing (the nightly job has not posted them yet)
+    private var dvpMissed: [String: Date] = [:]
+
     func ensureDvP(_ sport: String) async {
         guard RefData.dvpSports.contains(sport) else { return }
         let key = sport.lowercased(), tag = "dvp:" + key
+        // football's group comes first from the board's player list (roster position), so it is loaded with the tables
+        if sport == "NFL" { await ensurePlayers("NFL") }
         guard !started.contains(tag) else { return }
+        // while the football table is absent, ask again only every five minutes
+        if sport == "NFL", let missed = dvpMissed[key], Date().timeIntervalSince(missed) < 300 { return }
         started.insert(tag)
         let table = try? await API.shared.dvp(key)
         let versus = try? await API.shared.dvpVs(key)
@@ -97,7 +105,10 @@ final class RefData: ObservableObject {
             var map: [String: String] = [:]
             var names: [String: String] = [:]
             for (_, byPos) in versus.vs {
-                for (pos, games) in byPos {
+                for (rawPos, games) in byPos {
+                    // football: the roster position's group (a fullback is a running back); other positions have none
+                    let pos = key == "nfl" ? (DefenseGroups.footballGroup(fromRoster: rawPos) ?? "") : rawPos
+                    if pos.isEmpty { continue }
                     for g in games {
                         let k = Fmt.norm(g.name)
                         if map[k] == nil { map[k] = pos }
@@ -112,8 +123,10 @@ final class RefData: ObservableObject {
         if let table {
             rankCache = rankCache.filter { !$0.key.hasPrefix(key + "|") }
             dvp[key] = table
+            DefenseNames.shared.set(key, table.names)
         }
         if table == nil || versus == nil { started.remove(tag) }   // let a later screen try again
+        if sport == "NFL" { dvpMissed[key] = (table == nil || versus == nil) ? Date() : nil }
     }
 
     func ensureTeams(_ sport: String) async {
@@ -197,7 +210,19 @@ final class RefData: ObservableObject {
 
     /// G, F or C, learned from the defence tables (which list every player by position).
     func position(of player: String, sport: String) -> String? {
-        positions[sport.lowercased()]?[Fmt.norm(player)]
+        // football: the roster position in the board's player list first (QB; RB or FB as RB; WR; TE; any other is none),
+        // then the group of the player's rows in the vs table
+        if sport.uppercased() == "NFL", let raw = rosterPosition(of: player) {
+            return DefenseGroups.footballGroup(fromRoster: raw)
+        }
+        return positions[sport.lowercased()]?[Fmt.norm(player)]
+    }
+
+    /// The roster position the board's football list gives for a player: nil when the list is not loaded, does not have
+    /// him, or does not settle it (an empty third item, or an older server's two-item entries).
+    func rosterPosition(of player: String) -> String? {
+        guard let hit = boardPlayers["NFL"]?.match(player), !hit.position.isEmpty else { return nil }
+        return hit.position
     }
 
     /// A player's name as the stats feed spells it, when the defence tables list him. The board's
@@ -210,12 +235,35 @@ final class RefData: ObservableObject {
     func rank(sport: String, stat: String, pos: String, teamKey: String) -> (rank: Int, count: Int, value: Double)? {
         let key = sport.lowercased()
         guard let table = dvp[key] else { return nil }
+        if sport.uppercased() == "NFL" { return footballRank(table: table, key: key, stat: stat, pos: pos, teamKey: teamKey) }
         let parts = stat.split(separator: "+").map(String.init)
         guard !parts.isEmpty, parts.allSatisfy({ RefData.statKeys.contains($0) }) else { return nil }
         let cacheKey = "\(key)|\(stat)|\(pos)"
         if rankCache[cacheKey] == nil {
             let rows = table.teams.compactMap { team, byPos -> (team: String, value: Double)? in
                 guard let stats = byPos[pos] else { return nil }
+                return (team, parts.reduce(0) { $0 + (stats[$1] ?? 0) })
+            }.sorted { $0.value != $1.value ? $0.value < $1.value : $0.team < $1.team }
+            var byTeam: [String: (rank: Int, value: Double)] = [:]
+            for (i, r) in rows.enumerated() { byTeam[r.team] = (i + 1, r.value) }
+            rankCache[cacheKey] = (rows.count, byTeam)
+        }
+        guard let cached = rankCache[cacheKey], let hit = cached.byTeam[teamKey] else { return nil }
+        return (hit.rank, cached.count, hit.value)
+    }
+
+    /// Football: the table carries every stat the app ranks (combined ones included) under its own name, per group.
+    /// A team that does not have the stat for the group is left out of the ranking.
+    private func footballRank(table: DvPTable, key: String, stat: String, pos: String, teamKey: String) -> (rank: Int, count: Int, value: Double)? {
+        let spec = DefenseGroups.football
+        guard spec.statKeys.contains(stat), spec.tabOrder.contains(pos) else { return nil }
+        let cacheKey = "\(key)|\(stat)|\(pos)"
+        if rankCache[cacheKey] == nil {
+            let rows = table.teams.compactMap { team, byPos -> (team: String, value: Double)? in
+                guard let stats = byPos[pos] else { return nil }
+                if let v = stats[stat] { return (team, v) }
+                let parts = spec.parts(stat)
+                guard parts.count > 1, parts.allSatisfy({ stats[$0] != nil }) else { return nil }
                 return (team, parts.reduce(0) { $0 + (stats[$1] ?? 0) })
             }.sorted { $0.value != $1.value ? $0.value < $1.value : $0.team < $1.team }
             var byTeam: [String: (rank: Int, value: Double)] = [:]
@@ -235,7 +283,7 @@ final class RefData: ObservableObject {
     /// are not in that table, so they are the position groups added together.
     func overall(sport: String, stat: String, teamKey: String) -> (rank: Int, count: Int, value: Double)? {
         let key = sport.lowercased()
-        guard let table = dvp[key] else { return nil }
+        guard sport.uppercased() != "NFL", let table = dvp[key] else { return nil }
         let parts = stat.split(separator: "+").map(String.init)
         guard !parts.isEmpty, parts.allSatisfy({ RefData.statKeys.contains($0) }) else { return nil }
         let teams = teamTables[key]
