@@ -103,5 +103,7 @@ struct SlipPayoutsCard: View {
             .disabled(model.saving)
         }
         .card()
+        // number pads have no key that puts the keyboard away: the Dashboard shows "Done" while one is in use
+        .numberPadInUse(focus != nil)
     }
 }

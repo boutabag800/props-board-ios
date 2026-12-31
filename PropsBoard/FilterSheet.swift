@@ -7,6 +7,8 @@ struct FilterSheet: View {
     @State private var askName = false
     @State private var newName = ""
     @State private var saveError: String?
+    /// The number row being edited, by its title.
+    @FocusState private var numberBox: String?
 
     var body: some View {
         NavigationStack {
@@ -28,6 +30,9 @@ struct FilterSheet: View {
                     Button("Show Props") { dismiss() }
                 }
             }
+            // the number rows are number pads, which have no key that puts the keyboard away
+            .numberPadInUse(numberBox != nil)
+            .keyboardDoneBar()
             .alert("Name This Filter Set", isPresented: $askName) {
                 TextField("Name", text: $newName)
                 Button("Save") {
@@ -46,6 +51,7 @@ struct FilterSheet: View {
             Spacer()
             TextField(placeholder, text: text)
                 .keyboardType(signed ? .numbersAndPunctuation : .decimalPad)
+                .focused($numberBox, equals: title)
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: 150)
         }

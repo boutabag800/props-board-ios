@@ -150,6 +150,7 @@ struct MyPicksView: View {
     @AppStorage("props.watch.group") private var grouping = "game"
     @State private var pendingDelete: RecordItem?
     @State private var stakeText = ""
+    @FocusState private var stakeFocused: Bool
     @State private var adopting = false
     /// How many old picks the server did not take on the last try.
     @State private var notAdopted = 0
@@ -229,6 +230,8 @@ struct MyPicksView: View {
             await board.loadWatch()
             await model.load()
         }
+        // the Stake box is a number pad, which has no key that puts the keyboard away
+        .keyboardDoneBar()
     }
 
     private func noticeBanner(_ text: String) -> some View {
@@ -529,6 +532,8 @@ struct MyPicksView: View {
                     Spacer()
                     TextField("10", text: $stakeText)
                         .keyboardType(.decimalPad)
+                        .focused($stakeFocused)
+                        .numberPadInUse(stakeFocused)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 100)
                         .onChange(of: stakeText) { _, new in

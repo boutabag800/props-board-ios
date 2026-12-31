@@ -1005,6 +1005,14 @@
         {
           "h": "Milestones",
           "t": "Each person's card tracks nine milestones, such as wins, hot streaks, locks that hit and slips won. The bar shows how close the next level is."
+        },
+        {
+          "h": "Wins, Total Won And Top Win",
+          "t": "On a person's card, Wins is how many picks and slips they have won, all time. Total Won adds up the units from those wins without taking losses off; the All Time number is what is left after losses. Top Win is the biggest single win."
+        },
+        {
+          "h": "Top Players, Leagues And Teams",
+          "t": "Top Winning Players and Top Winning Leagues count wins. A winning pick counts for its player and its league. A winning slip counts once for each player in it who hit, and once for each league among them. Most Picked Players and Most Picked Teams count every pick on the leaderboard, whatever its result, including picks still waiting on their game."
         }
       ]
     },

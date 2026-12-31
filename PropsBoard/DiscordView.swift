@@ -267,6 +267,10 @@ private struct MessageList: View {
                 list(feed, items)
             }
         }
+        // a tap on the messages, or on the empty space of a quiet channel, puts the keyboard away
+        // (buttons, pictures and links inside still take their own taps)
+        .contentShape(Rectangle())
+        .onTapGesture { UIApplication.hideKeyboard() }
         // 0.8 seconds after a channel loads, reaching the top starts loading older messages
         .task(id: LoadKey(channel: model.channelID, loaded: feed.loaded)) {
             topArmed = false

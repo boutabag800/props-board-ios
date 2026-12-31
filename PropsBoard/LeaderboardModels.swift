@@ -351,6 +351,8 @@ struct LBEntry: Decodable, Identifiable, Hashable {
     let price: String?
     let typed: Bool
     let legs: [LBLeg]
+    /// Top Wins only: the multiple a slip actually paid (nil for a pick, and for every entry under Recent)
+    let paid: Double?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
@@ -362,10 +364,78 @@ struct LBEntry: Decodable, Identifiable, Hashable {
         price = c.str("price").flatMap { $0.isEmpty ? nil : $0 }
         typed = c.flag("typed")
         legs = c.arr("legs")
+        paid = c.num("paid")
     }
 
     static func == (a: LBEntry, b: LBEntry) -> Bool { a.id == b.id }
     func hash(into h: inout Hasher) { h.combine(id) }
+}
+
+/// A player in Top Winning Players (`count` is his wins) or Most Picked Players (`count` is his picks).
+struct LBTopPlayer: Decodable, Identifiable, Hashable {
+    let player: String
+    let sport: String
+    /// can be empty
+    let team: String
+    let count: Int
+    var id: String { sport + "|" + player }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        player = c.str("player") ?? ""
+        sport = c.str("sport") ?? ""
+        team = c.str("team") ?? ""
+        count = Int(c.num("wins") ?? c.num("picks") ?? 0)
+    }
+}
+
+/// A league in Top Winning Leagues.
+struct LBTopLeague: Decodable, Identifiable, Hashable {
+    let sport: String
+    let wins: Int
+    var id: String { sport }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        sport = c.str("sport") ?? ""
+        wins = Int(c.num("wins") ?? 0)
+    }
+}
+
+/// A team in Most Picked Teams. The same letters in two sports are two teams.
+struct LBTopTeam: Decodable, Identifiable, Hashable {
+    let team: String
+    let sport: String
+    let picks: Int
+    var id: String { sport + "|" + team }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        team = c.str("team") ?? ""
+        sport = c.str("sport") ?? ""
+        picks = Int(c.num("picks") ?? 0)
+    }
+}
+
+/// Round 13: what the top of a person's card shows beyond `all`. All time, three at most in each list.
+struct LBTop: Decodable {
+    /// every win added up, losses not taken off
+    let won: Double
+    let wins: [LBEntry]
+    let players: [LBTopPlayer]
+    let picked: [LBTopPlayer]
+    let leagues: [LBTopLeague]
+    let teams: [LBTopTeam]
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: AnyKey.self)
+        won = c.num("won") ?? 0
+        wins = c.arr("wins")
+        players = c.arr("players")
+        picked = c.arr("picked")
+        leagues = c.arr("leagues")
+        teams = c.arr("teams")
+    }
 }
 
 struct LBProfile: Decodable {
@@ -383,6 +453,8 @@ struct LBProfile: Decodable {
     let sports: [LBSport]
     let milestones: [LBMilestone]
     let recent: [LBEntry]
+    /// nil from a server that does not send it: the card is then drawn as it was
+    let top: LBTop?
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
@@ -401,6 +473,7 @@ struct LBProfile: Decodable {
         sports = c.arr("sports")
         milestones = c.arr("milestones")
         recent = c.arr("recent")
+        top = c.obj("top")
     }
 }
 

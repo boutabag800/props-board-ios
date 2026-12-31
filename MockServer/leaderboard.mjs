@@ -121,6 +121,7 @@ export function makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT }) {
     { u: 'd482910374655120941', name: 'Sage Marlow', handle: 'sagemarlow', av: 1, g: 'SM', skill: 0.08 },
     { u: 'd482910374655120957', name: 'Indigo Thorne', handle: 'indigothorne', av: 2, g: 'IT', skill: 0.01 },
     { u: 'jules.o', name: 'Jules Okafor', handle: null, av: 3, g: 'JO', skill: -0.05 },
+    { u: 'd482910374655120980', name: 'Wren Calloway', handle: 'wrencalloway', av: 9, g: 'WC', only: 'losses' },
     { u: SEED.username, name: null, handle: null, av: null, g: 'ME', skill: 0.01, me: true },
   ];
   function whoIs(u, o) {
@@ -206,6 +207,11 @@ export function makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT }) {
   const demo = process.env.MOCK_LB_DEMO !== '0';
   for (const f of FOLK) {
     if (f.only === 'pending') continue;
+    if (f.only === 'losses') {                               // picks in four sports and a slip, none of them won: a card with nothing to list under the wins
+      const lost = [[1, 'miss', '-110'], [2, 'miss', '+120'], [3, 'push', '-105'], [4, 'miss', '+150'], [5, 'miss', '-115']].map(([k, r, pr], i) => sing(f.u, addDays(T0, -k), 17, 500 + i * 13, r, pr));
+      entries.push(...lost, slipOf(f.u, addDays(T0, -6), ['miss', 'hit'], { salt: 9 }));
+      continue;
+    }
     const list = history(f);
     if (f.me) for (const e of list) if (e.lk === 'w' && weekOf(e.day) === W0) e.lk = null;    // this week's lock is free to set
     if (f.g === 'SM') {                                      // a long run of wins in a row (a full Hot Streak bar)
@@ -218,6 +224,7 @@ export function makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT }) {
     }
     if (f.g === 'SM') {                                      // a slip that hit, a Lock Of The Day that hit today
       list.push(slipOf(f.u, addDays(W1, 3), ['hit', 'hit', 'hit']));
+      list.push(slipOf(f.u, addDays(W1, 5), ['hit', 'hit', 'push', 'hit'], { salt: 5 }));   // made at 10x, paid 5x: a leg pushed, and it ties the slip above
       const d = sing(f.u, T0, 0, 300, 'hit', '+150', { t: dayStart(T0) + 2 * 60e3 }); list.push(d); hold(list, d, 'd');
     }
     if (f.g === 'IT') {                                      // a Lock Of The Week that hit; today's Lock Of The Day still to play
@@ -441,6 +448,35 @@ export function makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT }) {
     return { days: tally(d => d, today()), weeks: tally(weekOf, weekOf(today())) };
   }
   const legOut = l => ({ player: l.player, stat: l.stat, line: l.line, side: l.side, sport: l.sport, result: l.result === 'pending' ? null : l.result });
+  const entryOut = e => ({ kind: e.kind, day: e.day, state: stateOf(e), units: unitsOf(e), lk: e.lk, price: e.priceText, typed: !!e.typed, legs: e.legs.map(legOut) });
+  // The top of a person's card (contract section 6, "The top of the card"), counted from the entries alone: a win is an
+  // entry that came to more than zero; a slip's win counts once for each player and each league among the legs that hit.
+  const byText = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
+  function topOf(mine) {
+    const players = new Map(), leagues = new Map(), teams = new Map();
+    const legs = mine.flatMap(e => e.legs.map(leg => ({ e, leg, t: Date.parse(leg.game_time) }))).sort((a, b) => b.t - a.t || byText(b.e.id, a.e.id));   // newest first, so a player's first team seen is his newest
+    const once = new Set();
+    for (const { e, leg } of legs) {
+      const team = String(leg.team || ''), sport = String(leg.sport || ''), pk = leg.player + '\0' + sport;
+      let o = players.get(pk); if (!o) players.set(pk, o = { player: leg.player, sport, team, wins: 0, picks: 0 });
+      o.picks++; if (!o.team && team) o.team = team;
+      if (team) { const tk = team + '\0' + sport, t = teams.get(tk) || { team, sport, picks: 0 }; t.picks++; teams.set(tk, t); }
+      if (leg.result !== 'hit' || stateOf(e) !== 'hit') continue;
+      if (!once.has(e.id + '|p|' + pk)) { once.add(e.id + '|p|' + pk); o.wins++; }
+      if (sport && !once.has(e.id + '|s|' + sport)) { once.add(e.id + '|s|' + sport); leagues.set(sport, (leagues.get(sport) || 0) + 1); }
+    }
+    const lastGame = e => e.legs.reduce((m, l) => (l.game_time > m ? l.game_time : m), '');
+    const won = mine.filter(e => unitOf(e) > 0);
+    const P = [...players.values()], three = list => list.slice(0, 3);
+    return {
+      won: r2(won.reduce((a, e) => a + unitsOf(e), 0)),
+      wins: three(won.slice().sort((a, b) => unitsOf(b) - unitsOf(a) || byText(lastGame(b), lastGame(a)))).map(e => ({ ...entryOut(e), paid: e.kind === 'slip' ? e.mults[e.legs.filter(l => l.result === 'hit').length] : null })),
+      players: three(P.filter(o => o.wins > 0).sort((a, b) => b.wins - a.wins || b.picks - a.picks || byText(a.player, b.player) || byText(a.sport, b.sport))).map(o => ({ player: o.player, sport: o.sport, team: o.team, wins: o.wins })),
+      picked: three(P.slice().sort((a, b) => b.picks - a.picks || b.wins - a.wins || byText(a.player, b.player) || byText(a.sport, b.sport))).map(o => ({ player: o.player, sport: o.sport, team: o.team, picks: o.picks })),
+      leagues: three([...leagues].map(([sport, wins]) => ({ sport, wins })).sort((a, b) => b.wins - a.wins || byText(a.sport, b.sport))),
+      teams: three([...teams.values()].sort((a, b) => b.picks - a.picks || byText(a.team, b.team) || byText(a.sport, b.sport))),
+    };
+  }
   function profile(user, u, o) {
     const w = whoIs(u, o), mine = active().filter(e => e.u === u);
     if (!w.known && !mine.length) return null;
@@ -460,13 +496,16 @@ export function makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT }) {
     for (let d = first; d <= t0; d = addDays(d, 1)) { bank += byDay.get(d) || 0; series.push([d, r2(bank)]); }
     const all = totals(mine), win = winners();
     const val = { wins: all.w, streak: bestRun, locks, ups: all.ups, slips: slipWins, bank: Math.max(0, all.net), days: win.days.get(u) || 0, weeks: win.weeks.get(u) || 0, graded: all.w + all.l + all.v };
-    const recent = [...mine].sort((a, b) => b.start - a.start || (a.id < b.id ? 1 : -1)).slice(0, 20).map(e => ({ kind: e.kind, day: e.day, state: stateOf(e), units: unitsOf(e), lk: e.lk, price: e.priceText, typed: !!e.typed, legs: e.legs.map(legOut) }));
+    const recent = [...mine].sort((a, b) => b.start - a.start || (a.id < b.id ? 1 : -1)).slice(0, 20).map(entryOut);
     return { u, name: w.name, handle: w.handle, avatar: w.avatar, me: u === user,
       all, week: totals(mine.filter(e => e.day >= wk && e.day <= addDays(wk, 6))), day: totals(mine.filter(e => e.day === t0)), streak: { now: run, best: bestRun }, series,
       sports: [...bySport.values()].map(s => ({ sport: s.sport, net: r2(s.net), w: s.w, l: s.l })).sort((a, b) => (a.sport === 'Slips') - (b.sport === 'Slips') || a.sport.localeCompare(b.sport)),
       milestones: MILESTONES.map(([key, emoji, name, what, tiers]) => { const value = r2(val[key]), tier = tiers.filter(x => value >= x).length; return { key, emoji, name, what, value, tiers, tier, next: tier < tiers.length ? tiers[tier] : null }; }),
-      recent };
+      recent, top: topOf(mine) };
   }
+  // test helper: a person's raw entries (what the card is counted from), so the check can count them again by itself
+  const rawOf = u => active().filter(e => e.u === u).map(e => ({ kind: e.kind, day: e.day, lk: e.lk, pay: e.kind === 'pick' ? e.pay : null, mults: e.kind === 'slip' ? e.mults : null, price: e.priceText, typed: !!e.typed,
+    legs: e.legs.map(l => ({ player: l.player, stat: l.stat, line: l.line, side: l.side, sport: l.sport, team: l.team, game_time: l.game_time, result: l.result })) }));
 
   // ---------- what My Picks needs ----------
   function meRoute(user) {
@@ -522,6 +561,7 @@ export function makeLeaderboard({ SEED, send, readBody, ROWS, wkey, D, PORT }) {
       if (q.has('empty')) emptyBoards = q.get('empty') !== '0';
       note(res, `the finale is ${FIN.mode}; the boards are ${emptyBoards ? 'empty' : 'back'}`); return true;
     }
+    if (route === '/__lb/entries') { send(res, 200, rawOf(String(q.get('u') || ''))); return true; }
     if (route === '/__clock') {
       if (q.has('hours')) clockH = Number(q.get('hours')) || 0;
       note(res, `the mock's clock is ${clockH} hour(s) ahead, now ${iso(now())}`); return true;

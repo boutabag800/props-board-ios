@@ -309,6 +309,7 @@ struct AdminView: View {
                 }
             }
             .scrollDismissesKeyboard(.interactively)
+            .keyboardDoneBar()
             // The load changes what is on screen as it goes, and a redraw cancels a pull-to-refresh's own task;
             // a task of its own lets the load finish while the spinner waits for it.
             .refreshable { await Task { await model.load() }.value }

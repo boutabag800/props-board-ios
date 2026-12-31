@@ -277,10 +277,3 @@ struct PriceSheet: View {
         }
     }
 }
-
-extension UIApplication {
-    /// Puts the keyboard away without touching the text.
-    static func hideKeyboard() {
-        shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
-    }
-}

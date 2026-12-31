@@ -389,7 +389,14 @@ ${links}
       if (q.has('on')) S.chat = q.get('on') !== '0';
       if (q.has('down')) S.down = q.get('down') === '1';
       if (q.has('gap')) S.gapMs = Math.max(0, Number(q.get('gap')) || 0);
-      note(res, `chat is ${S.chat ? 'on' : 'off'}${S.down ? ' and Discord is not answering' : ''}, ${S.gapMs} ms between messages`); return true;
+      // keep=N&ch=<channel name>: only that channel's newest N messages stay (0 empties it), like a server that is new or quiet
+      if (q.has('keep')) {
+        const c = CHANNELS.find(x => x.name === (q.get('ch') || '').replace(/^#/, ''));
+        if (!c) { send(res, 404, { error: 'no such channel; ch is one of ' + CHANNELS.map(x => x.name).join(', ') }); return true; }
+        const n = Math.max(0, Math.min(c.msgs.length, Number(q.get('keep')) || 0));
+        c.msgs.splice(0, c.msgs.length - n); c.rev++;
+      }
+      note(res, `chat is ${S.chat ? 'on' : 'off'}${S.down ? ' and Discord is not answering' : ''}, ${S.gapMs} ms between messages; messages held: ${CHANNELS.map(c => c.name + ' ' + c.msgs.length).join(', ')}`); return true;
     }
     if (route === '/__roles') {
       // delete=<role name or id> removes a role as if it had been deleted in Discord (a channel limited to it shows "lost"); restore=1 brings every role back
@@ -601,7 +608,8 @@ ${links}
     if (isMsgs) {
       const ch = visible(p).find(c => c.id === q.get('channel'));
       if (!ch) return send(res, 404, { error: 'channel' });
-      const v = `${ch.msgs[ch.msgs.length - 1].id}.${ch.rev}`, size = ch === PIC ? 30 : 50;   // the second channel hands out short pages, to exercise a client's paging rule
+      const last = ch.msgs[ch.msgs.length - 1];   // a channel nobody has posted in yet has no last message
+      const v = `${last ? last.id : '0'}.${ch.rev}`, size = ch === PIC ? 30 : 50;   // the second channel hands out short pages, to exercise a client's paging rule
       if (q.has('before')) {
         let before; try { before = BigInt(q.get('before')); } catch { return send(res, 400, { error: 'before' }); }
         const older = ch.msgs.filter(m => BigInt(m.id) < before);

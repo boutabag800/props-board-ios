@@ -345,6 +345,24 @@ try {
   const f1 = await imgGet('/__img/photo.png?fail=2&k=check-a'), f2 = await imgGet('/__img/photo.png?fail=2&k=check-a'), f3 = await imgGet('/__img/photo.png?fail=2&k=check-a'), f4 = await imgGet('/__img/photo.png?fail=2&k=check-b');
   check('image helper: fails the first two requests with 500, then loads; counted per key', f1.status === 500 && f2.status === 500 && f3.status === 200 && f3.type === 'image/png' && f4.status === 500);
   check('image helper: a plain picture is unaffected', (await imgGet('/__img/photo.png')).status === 200);
+  // a quiet server: keep=N leaves a channel its newest N messages, and an empty channel answers with no messages, not an error
+  {
+    const staff = (await get(C[0], '/api/chat/state')).json.channels.find(c => c.name === 'staff');
+    const before = (await get(C[0], '/api/chat/messages?channel=' + staff.id)).json;
+    const k5 = await get(anon, '/__chat?keep=5&ch=staff'), five = (await get(C[0], '/api/chat/messages?channel=' + staff.id)).json;
+    check('quiet channel: keep=5 leaves the newest five, oldest first, with nothing older', k5.status === 200 && five.messages.length === 5 && five.more === false && five.messages[4].id === before.messages[before.messages.length - 1].id, JSON.stringify([k5.status, five.messages && five.messages.length, five.more]));
+    await get(anon, '/__chat?keep=0&ch=staff');
+    const none = await get(C[0], '/api/chat/messages?channel=' + staff.id);
+    check('empty channel: no messages, nothing older, and a version stamp', none.status === 200 && Array.isArray(none.json.messages) && none.json.messages.length === 0 && none.json.more === false && none.json.oldest === null && typeof none.json.v === 'string', JSON.stringify(none.json).slice(0, 160));
+    check('empty channel: asking again with the stamp says nothing changed', (await get(C[0], '/api/chat/messages?channel=' + staff.id + '&have=' + encodeURIComponent(none.json.v))).json.same === true);
+    await get(anon, '/__chat?gap=0');
+    const sent = await post(C[0], '/api/chat/send', { channel: staff.id, text: 'First message here.' });
+    await get(anon, '/__chat?gap=2000');
+    await new Promise(r => setTimeout(r, 2100));   // so the next check's own message is not turned away as too soon after this one
+    const one = (await get(C[0], '/api/chat/messages?channel=' + staff.id)).json;
+    check('empty channel: the first message can be sent and then shows', sent.status === 200 && one.messages.length === 1 && one.messages[0].text === 'First message here.', JSON.stringify([sent.status, one.messages && one.messages.length]));
+    check('quiet channel: an unknown channel name is refused', (await get(anon, '/__chat?keep=1&ch=nope')).status === 404);
+  }
   // which pictures were asked for: counted per picture (and key), avatars left out; ?clear=1 empties the list
   await fetch(BASE + '/__img/avatar-1.png');
   const seen1 = await (await fetch(BASE + '/__seen')).json();

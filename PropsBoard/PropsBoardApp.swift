@@ -62,6 +62,8 @@ struct RootView: View {
                 MainTabs()
             }
         }
+        // a swipe down anywhere above the keyboard puts it away, on every screen
+        .background(KeyboardSwipe())
         .task { await session.bootstrap() }
         .onChange(of: session.phase) { _, phase in
             if phase == .loggedOut {

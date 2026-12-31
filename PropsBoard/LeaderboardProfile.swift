@@ -2,8 +2,8 @@ import SwiftUI
 import Charts
 
 // MARK: - A person's card
-// Picture, name and handle; All Time, This Week and Today; the streak; the bankroll and by-sport
-// graphs; the nine milestones with their bars; and the latest entries.
+// Picture, name and handle; the totals row (Wins, Total Won, Top Win); All Time, This Week and Today; the
+// streak; the five top cards (LeaderboardTop.swift); the bankroll and by-sport graphs; the nine milestones with their bars; and the latest entries.
 
 @MainActor
 final class ProfileModel: ObservableObject {
@@ -31,8 +31,10 @@ struct LBProfileView: View {
             VStack(spacing: 12) {
                 if let p = model.profile {
                     header(p)
+                    if let top = p.top { LBTotalsRow(profile: p, top: top) }
                     tiles(p)
                     streak(p)
+                    if let top = p.top { LBTopSections(top: top) }
                     bankroll(p)
                     bySport(p)
                     milestones(p)

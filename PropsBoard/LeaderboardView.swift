@@ -135,12 +135,8 @@ struct LeaderboardView: View {
                 .background(.bar)
             }
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .keyboard) {
-                Spacer()
-                Button("Done") { guessFocused = false }
-            }
-        }
+        // the guess box is a number pad, which has no key that puts the keyboard away
+        .keyboardDoneBar()
     }
 
     // MARK: Round title and arrows
@@ -230,6 +226,7 @@ struct LeaderboardView: View {
                         TextField("Your guess", text: $model.guessText)
                             .keyboardType(.numberPad)
                             .focused($guessFocused)
+                            .numberPadInUse(guessFocused)
                             .font(.system(size: 17, weight: .semibold))
                             .monospacedDigit()
                             .padding(.horizontal, 12)

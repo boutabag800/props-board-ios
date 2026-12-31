@@ -14,6 +14,14 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SEED = JSON.parse(fs.readFileSync(path.join(HERE, 'seed.json'), 'utf8'));
 const HOUR = 3600e3;
+// The mock sets its games from the clock: started after about 6 PM Central, its late games fall on the next
+// day and the same-day cases below have nothing to work with. So this check always runs at 11 AM Central of
+// the same day: it moves its own clock, and the clock of the server it starts, by the same amount (clock.mjs).
+{
+  const real = Date.now(), c = new Date(real - 6 * HOUR);
+  process.env.MOCK_SHIFT_MS = String(Date.UTC(c.getUTCFullYear(), c.getUTCMonth(), c.getUTCDate(), 17, 0, 0) - real);
+  await import('./clock.mjs');
+}
 
 let pass = 0, fail = 0;
 function check(name, ok, detail = '') {
@@ -363,7 +371,7 @@ try {
   const prof = async u => (await get(ME, '/api/lb/profile?u=' + encodeURIComponent(u))).json;
   const who = n => all.rows.find(x => x.name === n).u;
   const sage = await prof(who('Sage Marlow'));
-  check('profile: exact keys, name, @handle, picture, not me', exact(sage, ['u', 'name', 'handle', 'avatar', 'me', 'all', 'week', 'day', 'streak', 'series', 'sports', 'milestones', 'recent']) && sage.name === 'Sage Marlow' && sage.handle === '@sagemarlow' && /__img\/avatar-1\.png$/.test(sage.avatar) && sage.me === false);
+  check('profile: exact keys, name, @handle, picture, not me', exact(sage, ['u', 'name', 'handle', 'avatar', 'me', 'all', 'week', 'day', 'streak', 'series', 'sports', 'milestones', 'recent', 'top']) && sage.name === 'Sage Marlow' && sage.handle === '@sagemarlow' && /__img\/avatar-1\.png$/.test(sage.avatar) && sage.me === false);
   check('profile: all, week and day have the nine total fields', [sage.all, sage.week, sage.day].every(t => exact(t, TOTAL_KEYS)));
   check('profile: a streak (now, best), best at least now', exact(sage.streak, ['now', 'best']) && sage.streak.best >= sage.streak.now && sage.streak.now >= 0);
   check('profile: the bankroll series is 30 days, one point a day ending today, and ends on the all-time units', sage.series.length === 30 && sage.series[29][0] === TODAY() && sage.series[0][0] === addDays(TODAY(), -29) && sage.series.every((p, i) => !i || p[0] === addDays(sage.series[i - 1][0], 1)) && sage.series[29][1] === sage.all.net);
@@ -375,7 +383,7 @@ try {
   const mv = (p, k) => p.milestones.find(m => m.key === k).value;
   check('milestones: values come from the card (wins, best streak, plus-money wins, units, entries graded)', mv(sage, 'wins') === sage.all.w && mv(sage, 'streak') === sage.streak.best && mv(sage, 'ups') === sage.all.ups && mv(sage, 'bank') === Math.max(0, sage.all.net) && mv(sage, 'graded') === sage.all.w + sage.all.l + sage.all.v);
   check('milestones: Sage has a slip that hit (Slip Slayer reached), and a Lock that hit today', mv(sage, 'slips') >= 1 && sage.milestones.find(m => m.key === 'slips').tier >= 1 && mv(sage, 'locks') >= 1);
-  const slipHit = sage.recent.find(e => e.kind === 'slip' && e.state === 'hit');
+  const slipHit = sage.recent.find(e => e.kind === 'slip' && e.state === 'hit' && e.legs.length === 3);
   check('a slip that hit: state hit, three legs all hit, price "5x", units +4', slipHit && slipHit.legs.length === 3 && slipHit.legs.every(l => l.result === 'hit') && slipHit.price === '5x' && slipHit.units === 4 && slipHit.typed === false);
   const jules = await prof(who('Jules Okafor')), nova = await prof(who('Nova Kessler')), ind = await prof(who('Indigo Thorne'));
   const slipLost = jules.recent.find(e => e.kind === 'slip' && e.state === 'miss');
@@ -399,6 +407,68 @@ try {
   check('profile of someone nobody knows is 404', err(await get(ME, '/api/lb/profile?u=nobody.at.all'), 404, 'not found'));
   const dayRow = day.rows.find(x => x.u === sage.u), weekRow = week.rows.find(x => x.u === sage.u), allRow = all.rows.find(x => x.u === sage.u);
   check('the card\'s tiles agree with the boards (all time, this week, today)', same(sage.day, TOTAL_KEYS.reduce((o, k) => ({ ...o, [k]: dayRow[k] }), {})) && same(sage.week, TOTAL_KEYS.reduce((o, k) => ({ ...o, [k]: weekRow[k] }), {})) && same(sage.all, TOTAL_KEYS.reduce((o, k) => ({ ...o, [k]: allRow[k] }), {})));
+
+  // ---------- 6. the top of the card (round 13): counted again here from the raw entries, by the contract's words ----------
+  const rawEntries = async u => (await get(anon, '/__lb/entries?u=' + encodeURIComponent(u))).json;
+  // a leg's result and a slip's state come from the legs alone; the units from the price kept with the entry
+  const slipState = e => e.legs.some(l => l.result === 'miss') ? 'miss' : e.legs.some(l => l.result === 'pending') ? 'pending' : e.legs.filter(l => l.result === 'hit').length >= 2 ? 'hit' : 'void';
+  const pickState = e => ({ hit: 'hit', miss: 'miss', push: 'void', dnp: 'void' })[e.legs[0].result] || 'pending';
+  const stateIs = e => e.kind === 'slip' ? slipState(e) : pickState(e);
+  const lockX = e => e.lk === 'd' ? 2 : e.lk === 'w' ? 3 : 1;
+  const winUnits = e => r2((e.kind === 'slip' ? e.mults[e.legs.filter(l => l.result === 'hit').length] - 1 : e.pay) * lockX(e));
+  const cmpS = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+  function countTop(es) {
+    const wins = es.filter(e => stateIs(e) === 'hit' && winUnits(e) > 0);
+    const legs = es.flatMap(e => e.legs.map(l => ({ e, l }))).sort((a, b) => cmpS(b.l.game_time, a.l.game_time));
+    const pl = {}, lg = {}, tm = {};
+    for (const { e, l } of legs) {
+      const k = l.player + '/' + l.sport, p = pl[k] ||= { player: l.player, sport: l.sport, team: '', wins: 0, picks: 0, seen: new Set() };
+      p.picks++; if (!p.team) p.team = l.team || '';
+      if (l.team) { const t = tm[l.team + '/' + l.sport] ||= { team: l.team, sport: l.sport, picks: 0 }; t.picks++; }
+    }
+    for (const e of wins) {
+      const hits = e.legs.filter(l => l.result === 'hit');
+      for (const k of new Set(hits.map(l => l.player + '/' + l.sport))) pl[k].wins++;
+      for (const sp of new Set(hits.map(l => l.sport))) lg[sp] = (lg[sp] || 0) + 1;
+    }
+    const P = Object.values(pl), three = a => a.slice(0, 3);
+    const lastGame = e => e.legs.map(l => l.game_time).sort().at(-1);
+    return {
+      won: r2(wins.reduce((a, e) => a + winUnits(e), 0)),
+      wins: three([...wins].sort((a, b) => winUnits(b) - winUnits(a) || cmpS(lastGame(b), lastGame(a)))).map(e => [e.kind, e.day, winUnits(e), e.lk, e.price, e.typed, e.kind === 'slip' ? e.mults[e.legs.filter(l => l.result === 'hit').length] : null, e.legs.map(l => [l.player, l.stat, l.line, l.side, l.sport, l.result])]),
+      players: three(P.filter(o => o.wins).sort((a, b) => b.wins - a.wins || b.picks - a.picks || cmpS(a.player, b.player) || cmpS(a.sport, b.sport))).map(o => [o.player, o.sport, o.team, o.wins]),
+      picked: three([...P].sort((a, b) => b.picks - a.picks || b.wins - a.wins || cmpS(a.player, b.player) || cmpS(a.sport, b.sport))).map(o => [o.player, o.sport, o.team, o.picks]),
+      leagues: three(Object.entries(lg).sort((a, b) => b[1] - a[1] || cmpS(a[0], b[0]))),
+      teams: three(Object.values(tm).sort((a, b) => b.picks - a.picks || cmpS(a.team, b.team) || cmpS(a.sport, b.sport))).map(o => [o.team, o.sport, o.picks]),
+    };
+  }
+  const shape = t => ({ won: t.won, wins: t.wins.map(e => [e.kind, e.day, e.units, e.lk, e.price, e.typed, e.paid, e.legs.map(l => [l.player, l.stat, l.line, l.side, l.sport, l.result])]),
+    players: t.players.map(o => [o.player, o.sport, o.team, o.wins]), picked: t.picked.map(o => [o.player, o.sport, o.team, o.picks]), leagues: t.leagues.map(o => [o.sport, o.wins]), teams: t.teams.map(o => [o.team, o.sport, o.picks]) });
+  const TOP_KEYS = ['won', 'wins', 'players', 'picked', 'leagues', 'teams'];
+  const cards = await Promise.all(full.map(async p => ({ p, raw: await rawEntries(p.u) })));
+  check('top: every card has top with exactly won, wins, players, picked, leagues and teams, each list at most three', cards.every(({ p }) => exact(p.top, TOP_KEYS) && typeof p.top.won === 'number' && TOP_KEYS.slice(1).every(k => Array.isArray(p.top[k]) && p.top[k].length <= 3)));
+  check('top: every one of the ' + cards.length + ' cards equals the count made again here from its raw entries (won, wins, players, picked, leagues, teams)', cards.every(({ p, raw }) => same(shape(p.top), countTop(raw))),
+    cards.filter(({ p, raw }) => !same(shape(p.top), countTop(raw))).map(({ p }) => p.name).join(', '));
+  check('top: the raw entries behind a card are all of its entries (recent is their newest 20)', cards.every(({ p, raw }) => raw.length >= p.recent.length && p.all.w + p.all.l + p.all.v + p.all.pending === raw.length));
+  check('top: top.wins[0].units equals all.best (or there is no win and no first row)', cards.every(({ p }) => p.top.wins.length ? p.top.wins[0].units === p.all.best : p.all.best === 0));
+  check('top: top.wins has min(3, all.w) rows', cards.every(({ p }) => p.top.wins.length === Math.min(3, p.all.w)));
+  check('top: top.won is at least all.net, and equals all.net plus what was lost', cards.every(({ p, raw }) => p.top.won >= p.all.net - 1e-9 && Math.abs(p.top.won - (p.all.net + raw.filter(e => stateIs(e) === 'miss').reduce((a, e) => a + (e.kind === 'slip' ? 1 : 1) * lockX(e), 0))) < 0.011));
+  check('top: wins are ordered by units, most first; each row is an entry (exact keys) plus paid', cards.every(({ p }) => p.top.wins.every((e, i) => exact(e, [...ENTRY_KEYS, 'paid']) && e.units > 0 && e.state === 'hit' && (!i || p.top.wins[i - 1].units >= e.units))));
+  check('top: paid is null for a pick, and for a slip the multiple it paid (units, taken off the lock, plus the stake)', cards.every(({ p }) => p.top.wins.every(e => e.kind === 'pick' ? e.paid === null : Math.abs(e.paid - (e.units / (e.lk === 'd' ? 2 : e.lk === 'w' ? 3 : 1) + 1)) < 1e-9)));
+  const sageRaw = cards.find(c => c.p.u === sage.u), top = sage.top;
+  check('Sage: more than three wins, and the top three include a slip and a lock', sage.all.w > 3 && top.wins.length === 3 && top.wins.some(e => e.kind === 'slip') && sageRaw.raw.some(e => e.lk && stateIs(e) === 'hit'));
+  const pushed = cards.flatMap(({ p }) => p.top.wins).find(e => e.kind === 'slip' && e.legs.length === 4 && e.legs.some(l => l.result === 'push'));
+  check('a slip that paid less than it was made at: four picks, one pushed, price "10x", paid 5, +4 units', pushed && pushed.price === '10x' && pushed.paid === 5 && pushed.units === 4 && pushed.legs.filter(l => l.result === 'hit').length === 3);
+  check('top wins that tie on units: the one with the later game comes first (two slips at +4, the four-pick one first)', top.wins[0].units === top.wins[1].units && top.wins[0].legs.length === 4 && top.wins[1].legs.length === 3);
+  const wren = cards.find(c => c.p.name === 'Wren Calloway').p;
+  check('a person with picks but no wins: a record with losses, no win rows, won 0, players and leagues empty, picked and teams not', wren.all.w === 0 && wren.all.l > 0 && wren.top.won === 0 && wren.top.wins.length === 0 && wren.top.players.length === 0 && wren.top.leagues.length === 0 && wren.top.picked.length > 0 && wren.top.teams.length > 0);
+  check('a person with only pending picks: all lists empty except picked and teams (three picks, one each)', emb.top.won === 0 && emb.top.wins.length === 0 && emb.top.players.length === 0 && emb.top.leagues.length === 0 && emb.top.picked.length === 3 && emb.top.picked.every(o => o.picks === 1) && emb.top.teams.length >= 1 && emb.top.teams.reduce((a, t) => a + t.picks, 0) <= 3);
+  const sports4 = cards.filter(({ raw }) => new Set(raw.flatMap(e => e.legs.map(l => l.sport))).size >= 4).length;
+  check('picks in at least four sports on some card (' + sports4 + ' cards), and the leagues list carries more than one sport on some card', sports4 >= 1 && cards.some(({ p }) => p.top.leagues.length >= 2));
+  check('every leg of every entry has a team, so the teams count every pick', cards.every(({ raw }) => raw.every(e => e.legs.every(l => typeof l.team === 'string' && l.team.length > 0))) && cards.every(({ p, raw }) => p.top.teams.reduce((a, t) => a + t.picks, 0) <= raw.reduce((a, e) => a + e.legs.length, 0)));
+  const dup = sageRaw.raw.find(e => e.kind === 'slip');
+  check('a winning slip counts once for each player among its legs that hit (a pushed leg is not a win): the total wins of players are at most winning picks plus winning-slip hits', cards.every(({ p, raw }) => { const wins = raw.filter(e => stateIs(e) === 'hit'); const most = wins.reduce((a, e) => a + new Set(e.legs.filter(l => l.result === 'hit').map(l => l.player)).size, 0); return p.top.players.reduce((a, o) => a + o.wins, 0) <= most; }) && !!dup);
+  check('top is read from all time: the same on the card of the account that is signed in (me:true) as on another view of it', exact(me2.top, TOP_KEYS) && same(shape(me2.top), countTop(await rawEntries(me2.u))));
 
   // ---------- one person's week, recomputed from their entries by the contract's rules ----------
   const payOfText = t => { const c = /(\d+(?:\.\d+)?)¢$/.exec(t); if (c) return r2((100 - Number(c[1])) / Number(c[1])); const a = Number(/([+-]\d+)$/.exec(t)[1]); return r2(a > 0 ? a / 100 : 100 / -a); };

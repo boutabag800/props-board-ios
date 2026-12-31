@@ -765,6 +765,8 @@ struct GameFiltersSheet: View {
             }
         }
         .background(Theme.bg.ignoresSafeArea())
+        // Minimum Minutes is a number pad, which has no key that puts the keyboard away
+        .keyboardDoneBar()
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
     }
@@ -773,6 +775,8 @@ struct GameFiltersSheet: View {
 struct GameFiltersCard: View {
     @ObservedObject var m: DetailModel
     @EnvironmentObject private var ref: RefData
+
+    @FocusState private var minutesFocused: Bool
 
     private var hasDvP: Bool { ref.dvp[m.row.sport.lowercased()] != nil && m.position != nil }
 
@@ -798,6 +802,8 @@ struct GameFiltersCard: View {
                     Spacer()
                     TextField(m.averageMinutes.map { "avg \($0)" } ?? "any", text: $m.minMinutes)
                         .keyboardType(.numberPad)
+                        .focused($minutesFocused)
+                        .numberPadInUse(minutesFocused)
                         .multilineTextAlignment(.trailing)
                         .frame(width: 90)
                 }

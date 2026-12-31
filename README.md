@@ -14,6 +14,8 @@ Native SwiftUI client for the Props board at `props-board.pages.dev`. It uses th
 
 The star is the only way to add a pick. Earlier builds had a separate Watchlist tab and a "My picks" slip kept on the phone (the + button); they are one list now. Picks left in the old slip for games still to come are offered once on the My Picks tab, to star or discard.
 
+A person's card on the leaderboard (My Picks, Leaderboard, tap a name) starts with three totals: Wins, Total Won (every win added up, before losses come off) and Top Win. Below the All Time, This Week and Today tiles and the streak come five cards: Top Wins (the three biggest, each tappable to show its legs), Top Winning Players, Most Picked Players, Top Winning Leagues and Most Picked Teams, all counted over all time. A server that does not send these leaves the card as it was.
+
 Each prop row shows the L10 chart, best price, hit rates (L5, L10, L20, season, H2H), implied probability, defense-vs-position rank and matchup grade (NBA), and edge (last-10 average minus the line).
 
 The player card is laid out in two parts. The top stays put: the player's name with his position beside it, a line naming the prop ("A. Northcott - Rebounds + Assists"), the game, a bar that picks which games are counted (H2H, L5, L10, L20, and the two seasons by the year they start in, such as 2026 and 2025) with a button for the game filters (home, away, back-to-back, minutes, defense tier, without a teammate), and one tab for each of the player's props in short capitals (PTS, REB+AST, 3PTM). Everything under it scrolls.
@@ -39,6 +41,8 @@ Champions League (UCL) and MLS appear as sport tabs after NHL, with the competit
 Each piece of information has one home. The lineup and the injury report are only in Team Breakdown, starred props are only under My Picks, and a card does not repeat a number that another card on the same screen already shows.
 
 Titles, tabs, buttons, menu options and field names are in title case ("My Picks", "Team Breakdown"); sentences and notes are written as sentences.
+
+The keyboard goes away the same way on every screen: swipe down anywhere above it. The swipe can start on the text box itself, and it works where there is nothing to scroll, such as a chat channel with no messages. In chat a tap on the messages does it too, and a search list still puts the keyboard away as soon as it is scrolled. Number pads have no Return key, so the screens that use one (Stake, the leaderboard guess, the number rows in Filters, Minimum Minutes, Slip Payouts) show a Done bar above the keyboard. iOS gives an app no say over a swipe that starts on the keys themselves.
 
 ### Where the borrowed features came from
 
@@ -139,7 +143,7 @@ More test helpers: `GET /__discord?on=0` (or `on=1`) turns Discord sign-in off o
 
 Messages in general also carry the contract's attachments and links: `links` (link buttons), file `size`, embed `site`, masked links and an angle-bracket address in text, a card with an address but no title, and slow pictures (`/__img/<name>.png?ms=900` answers that much later). `/__img/photo.png?fail=2&k=<any key>` answers 500 to the first two requests with that key and loads after, to try "Tap To Retry".
 
-`MOCK_POST_MS=1500` makes the made-up member post that often instead of every 20 seconds, to stress the list with arriving messages. `GET /__seen` lists the chat pictures a client has asked for since the mock started, with how often (`/__seen?clear=1` empties the list): it shows that the app loads a picture only when it is near the screen, and never twice.
+`MOCK_POST_MS=1500` makes the made-up member post that often instead of every 20 seconds, to stress the list with arriving messages. `GET /__chat?keep=5&ch=picks` leaves a channel with only its newest five messages and `keep=0` empties it, to try the app on a new or quiet server (an empty channel has nothing to scroll, which is where the keyboard used to get stuck). `GET /__seen` lists the chat pictures a client has asked for since the mock started, with how often (`/__seen?clear=1` empties the list): it shows that the app loads a picture only when it is near the screen, and never twice.
 
 To check all of it, run `node MockServer/discord_check.mjs`. It starts the mock on a spare port, walks every route, prints one line per check and the pass and fail counts, stops the mock and exits non-zero if anything failed. It takes about half a minute because it waits once for the 20-second poster.
 
@@ -147,7 +151,7 @@ To check all of it, run `node MockServer/discord_check.mjs`. It starts the mock 
 
 `MockServer/leaderboard.mjs` answers the leaderboard contract (`props-board-site/tests/leaderboard_contract.md`, sections 1 to 7) from made-up data: starring with a typed price (`POST /api/watchlist` takes `price` and answers `counted`, `why`, `price`, `typed`; the list and the record gain `counted`, `price`, `typed`, `pay`, `lk`, `slip`), slips (`POST /api/lb/slip`, `/api/lb/slip/break`), locks (`POST /api/lb/lock`), `GET /api/lb/me`, the day, week and all-time boards (`GET /api/lb?board=day|week|all&date=`), the finale guess (`POST /api/lb/guess`), a person's card (`GET /api/lb/profile?u=`), the admin's slip payouts (`GET` and `POST /api/admin/lb`), `"board": true` in `/auth/config`, and search across every sport (`GET /api/search?q=`).
 
-Twelve made-up people have three weeks of graded entries, and every number on a board is worked out from those entries by the contract's rules (a single pick wins its pay or loses 1 unit, a daily lock doubles and a Lock Of The Week triples both ways, a slip pays its multiple minus the unit staked), never typed in. Weeks run Tuesday to Monday and days are Central (UTC minus 6 hours). Pictures come from `/__img/avatar-<n>.png`.
+Thirteen made-up people have three weeks of graded entries, and every number on a board is worked out from those entries by the contract's rules (a single pick wins its pay or loses 1 unit, a daily lock doubles and a Lock Of The Week triples both ways, a slip pays its multiple minus the unit staked), never typed in. Weeks run Tuesday to Monday and days are Central (UTC minus 6 hours). Pictures come from `/__img/avatar-<n>.png`.
 
 | Person | What they are for |
 |---|---|
@@ -160,6 +164,10 @@ Twelve made-up people have three weeks of graded entries, and every number on a 
 | Indigo Thorne | A Lock Of The Week that hit, and today's daily lock still pending. |
 | Nova Kessler | A daily lock that lost (locked in), yesterday and today. |
 | Jules Okafor | A slip that lost, a typed-price win (35 cents), and a daily lock that pushed. |
+
+The mock also sends the top of each card (`top`: the totals, the three biggest wins with the multiple a slip really paid, and the player, league and team lists), counted from the same entries. Sage Marlow has more than three wins with two slips tied on units (one made at 10x that paid 5x because a leg pushed) and a lock; Wren Calloway has picks in four sports and no wins; Ember Quill has only pending picks. `/__lb/entries?u=<account id>` lists a person's raw entries, so the check can count them again by itself.
+
+`node MockServer/leaderboard_check.mjs` always runs as if it were 11 AM Central (it moves its own clock and its server's through `MockServer/clock.mjs` and `MOCK_SHIFT_MS`), because the mock sets its games from the clock and, started late in the evening, its later games fall on the next day.
 
 The mock has its own clock and its own test helpers (all GET, no login): `/__clock?hours=<n>` sets the leaderboard's clock n hours ahead of real time, so games start and locks close (`/__clock?hours=0` puts it back); `/__lb?finale=open|started|final|none` sets this week's finale (a game that takes guesses, one that has started, one with the final combined score of 221, or none yet); `/__lb?empty=1` empties every board, `/__lb?empty=0` brings them back. The mock's board never drops a game that has started, so starring one after `/__clock` gives the "late" answer. Start the mock with `MOCK_LB_DEMO=0` to leave the test account without the made-up picks (the Discord check does).
 
@@ -185,6 +193,8 @@ Hand-written project using Xcode's file-system-synchronized group (same approach
 - `CollegeModels.swift`, `CollegeCards.swift`, `CollegeMatchup.swift`, `CollegeTeam.swift`: college basketball (the tables' decoding and every rule worked out from them, the tile, Pos Rank and Filter By chips on the card, the Matchup page, the Team page)
 - `SoccerModels.swift`, `SoccerCards.swift`: soccer (the player table and league index's decoding and every rule worked out from them: a game's stats, the tags that tie a bar to a game, the filters, the adapter for Recent Trends and Games Played; the Filter By chips and the soccer controls of the Game Filters sheet)
 - `GameModels.swift`, `GamePage.swift`, `GameChart.swift`, `GameBoxScore.swift`: the game page a bar opens (the answer's decoding and the per-sport stat lists, the page, the running-total chart, the box score tables)
+- `LeaderboardModels.swift`, `LeaderboardView.swift`, `LeaderboardProfile.swift`, `LeaderboardTop.swift`: the leaderboard (the answers' decoding, the boards, a person's card, and the top of that card: totals, Top Wins, and the player, league and team lists)
+- `KeyboardAway.swift`: putting the keyboard away (the swipe-down watcher on the app's window, and the Done bar for number pads)
 - `Controls.swift`: the shared toggles, text tabs, rank badges and menu pills (each answers a touch with a dip and a tick of haptic feedback, and slides its marker to the new choice)
 - `TeamInfo.swift`: the Team Breakdown button and its sheet (team records, team rankings; the lineup and injury cards are in `DetailCards.swift`)
 - `MoversView.swift`: the Movers tab

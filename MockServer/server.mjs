@@ -8,6 +8,7 @@
 // screen's "Server" field, or launch the Simulator build with:
 //   xcrun simctl launch booted Mr.Tea.PropsBoard -props.serverURL http://localhost:8787
 
+import './clock.mjs';      // first, so every module below reads the (possibly shifted) clock
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
