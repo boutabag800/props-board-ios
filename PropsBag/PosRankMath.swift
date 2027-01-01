@@ -214,14 +214,15 @@ enum PRStat {
     ]
     static let order = ["p", "g", "a", "sog", "ppp", "hit", "blk", "sv", "ga", "sa"]
 
-    /// the board's own names for a stat, the preferred one first. Hits, blocks, goals against and shots against have none.
+    /// the board's own names for a stat, the preferred one first. Goals against and shots against have none. Hits and
+    /// blocks have theirs: a sportsbook seldom posts either, but the player's card has a tab for both (OwnLine.swift).
     static let board: [String: [String]] = [
         "sog": ["shots_onGoal"], "g": ["goals"], "a": ["assists"], "p": ["points", "goals+assists"],
-        "ppp": ["powerPlay_goals+assists"], "sv": ["goalie_saves"],
+        "ppp": ["powerPlay_goals+assists"], "hit": ["hits"], "blk": ["blocks"], "sv": ["goalie_saves"],
     ]
     private static let boardOf: [String: String] = [
         "shots_ongoal": "sog", "goals": "g", "assists": "a", "points": "p", "goals+assists": "p",
-        "powerplay_goals+assists": "ppp", "goalie_saves": "sv",
+        "powerplay_goals+assists": "ppp", "hits": "hit", "blocks": "blk", "goalie_saves": "sv",
     ]
 
     /// the rank stat a board stat stands for, or nil when there is none (the card gets no tile then)

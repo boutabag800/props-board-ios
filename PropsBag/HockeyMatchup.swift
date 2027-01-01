@@ -147,10 +147,11 @@ struct HockeyOverviewCard: View {
     @ObservedObject var m: DetailModel
     let h: HockeyContext
 
-    /// The viewed prop's own stat first, then the rest, among the ones the club's table has.
+    /// The viewed prop's own stat first, then the rest, among the ones the club's table has. Hits join the list on a
+    /// Hits tab only, and lead it.
     private var stats: [HockeyStat] {
-        let all: [HockeyStat] = [.sog, .p, .a, .g, .blk]
         let own = HockeyStat.of(prop: m.row.stat)
+        let all: [HockeyStat] = [.sog, .p, .a, .g, .blk] + (own == .hit ? [.hit] : [])
         let ordered = (own.map { [$0] } ?? []) + all.filter { $0 != own }
         let table = h.club?.allowed["all"]?["ALL"] ?? [:]
         return ordered.filter { table[$0.rawValue] != nil }

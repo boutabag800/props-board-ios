@@ -107,6 +107,20 @@ function baseStats(sport, pos, w) {
     : { points: [0.5 + 0.8 * w, 1], assists: [0.3 + 0.5 * w, 1.1], shots_onGoal: [2 + 1.6 * w, 0.5] };
 }
 
+// Hockey's three stats that have game logs but (almost) no sportsbook lines: hits, blocked shots and face-off wins
+// (props-board-site/tests/hockey_stats_contract.md). Only a center gets face-off wins, as on the real site, where the
+// daily hockey job leaves them out for a skater who hardly takes a draw.
+const HOCKEY_EXTRA = ['hits', 'blocks', 'faceOffs_won'];
+const isHockeyExtra = (sport, stat) => sport === 'NHL' && HOCKEY_EXTRA.includes(stat);
+function hockeyExtras(r, pos, w) {
+  const one = (m, cv) => Math.max(0, Math.round(normal(r, m, Math.max(0.7, m * cv))));
+  const out = { hits: one(pos === 'D' ? 1.8 : 1.3 + 0.9 * (1 - w), 0.6), blocks: one(pos === 'D' ? 1.9 : 0.6, 0.6) };
+  if (pos === 'C') out.faceOffs_won = one(6 + 6 * w, 0.35);
+  return out;
+}
+// A few defensemen have a blocked-shots line, at DraftKings only: the one sportsbook that posts them.
+const hasBlocksLine = p => p.sport === 'NHL' && p.pos === 'D' && hash('blk' + p.name) % 2 === 0;
+
 function combos(sport, v) {
   if (sport === 'NBA') for (const [k, parts] of Object.entries(NBA_COMBOS)) v[k] = parts.reduce((a, p) => a + v[p], 0);
   if (sport === 'NCAAB') for (const k of ['points+assists', 'points+rebounds', 'points+rebounds+assists']) v[k] = NBA_COMBOS[k].reduce((a, p) => a + v[p], 0);
@@ -133,6 +147,7 @@ function buildTeam(sport, t, opp) {
   }
   roles.forEach(([pos, w], i) => {
     const name = makeName(`${sport}${t.ab}${i}`), r = rng('log' + name), base = baseStats(sport, pos, w);
+    const rx = rng('hkx' + name);   // the hockey extras draw from a stream of their own, so every other number stays as it was
     const log = [], miss = new Map();                                    // soccer: a missed game is null (not in the squad) or 0 (on the bench)
     for (const [gi, g] of games.entries()) {
       if (soc) { const e = soccerGame(r, pos, w, i, gi); if (e.vals) log.push({ meta: g.meta, opp: g.opp, vals: e.vals, min: e.min, sc: e.sc }); else miss.set(g.meta, e.miss); continue; }
@@ -142,6 +157,7 @@ function buildTeam(sport, t, opp) {
       // keep one game's numbers possible together (the game page adds them up): assists within points, a goal is a shot, threes within points
       if (sport === 'NHL' && vals.points != null) { vals.assists = Math.min(vals.assists, vals.points); vals.shots_onGoal = Math.max(vals.shots_onGoal, vals.points - vals.assists); }
       if (vals.threePointersMade != null) vals.threePointersMade = Math.min(vals.threePointersMade, Math.floor(vals.points / 3));
+      if (sport === 'NHL' && pos !== 'G') Object.assign(vals, hockeyExtras(rx, pos, w));
       log.push({ meta: g.meta, opp: g.opp, vals: combos(sport, vals), min: Math.round(clamp(normal(r, 18 + 18 * w, 4), 6, 44)) });
     }
     PLAYERS.push({ name, sport, team: t.ab, key: t.key, pos, w, base, log, ...(soc ? { tg: games, miss } : {}) });
@@ -172,17 +188,20 @@ for (const g of SCHEDULE) {
   for (const p of PLAYERS.filter(x => x.sport === g.sport && (x.team === g.away || x.team === g.home))) {
     const oppTeam = team(g.sport, p.team === g.away ? g.home : g.away);
     for (const stat of Object.keys(p.log[0] ? p.log[0].vals : {})) {
+      const extra = isHockeyExtra(p.sport, stat);
+      if (extra && !(stat === 'blocks' && hasBlocksLine(p))) continue;   // no sportsbook line: the stat lives on the player's card only
       const r = rng('prop' + p.name + stat), vals = p.log.map(x => x.vals[stat]);
       const med = median(vals.slice(0, 20));
       const main = Math.max(0.5, Math.floor(med) + (r() < 0.55 ? 0.5 : -0.5));
       const lines = [[main, 1]];
       if (main >= 6 && r() < 0.4) lines.push([Math.max(0.5, main - (main >= 20 ? 3 : 2)), 0]);
+      if (extra) lines.splice(0, lines.length, [1.5, 1]);   // DraftKings posts blocked shots at 1.5
       for (const [line, isMain] of lines) {
         const h2hVals = p.log.filter(x => x.opp === oppTeam.key).map(x => x.vals[stat]).concat(oldMeetings(p, stat, 6));
         const season = pct(vals, 999, line, false) ?? 50;
         const fair = clamp(0.25 + 0.5 * season / 100, 0.22, 0.82);
         const n = isMain ? 1 + Math.floor(r() * 5) : 1;
-        const picked = [...BOOKS].sort(() => r() - 0.5).slice(0, n);
+        const picked = extra ? ['draftkings'] : [...BOOKS].sort(() => r() - 0.5).slice(0, n);
         const outlier = n >= 3 && r() < 0.3 ? picked[0] : null;
         const books = picked.map(b => {
           const over = american(fair * 1.045 + (r() - 0.5) * 0.03 - (b === outlier ? 0.06 : 0));
@@ -192,12 +211,12 @@ for (const g of SCHEDULE) {
         const best = [...books].sort((x, y) => implied(x.split('|')[1]) - implied(y.split('|')[1]))[0].split('|')[0];
         const row = {
           avg_l10: round1(mean(vals.slice(0, 10))), avg_l5: round1(mean(vals.slice(0, 5))), book: best, books: books.join(','),
-          game: g.game, game_time: g.t, hit_h2h: pct(h2hVals, 999, line, false), hit_l10: pct(vals, 10, line, false),
+          game: g.game, game_time: g.t, hit_h2h: extra ? null : pct(h2hVals, 999, line, false), hit_l10: pct(vals, 10, line, false),
           hit_l20: pct(vals, 20, line, false), hit_l30: pct(vals, 30, line, false), hit_l5: pct(vals, 5, line, false),
           hit_season: pct(vals, 999, line, false), is_main: isMain, line, opp: oppTeam.nick.toLowerCase(), player: p.name,
           spark: JSON.stringify(vals.slice(0, 10)), sport: g.sport, stat, team: p.team, updated_at: UPDATED,
         };
-        row._und = { und_h2h: pct(h2hVals, 999, line, true), und_l10: pct(vals, 10, line, true), und_l20: pct(vals, 20, line, true), und_l30: pct(vals, 30, line, true), und_l5: pct(vals, 5, line, true), und_season: pct(vals, 999, line, true) };
+        row._und = { und_h2h: extra ? null : pct(h2hVals, 999, line, true), und_l10: pct(vals, 10, line, true), und_l20: pct(vals, 20, line, true), und_l30: pct(vals, 30, line, true), und_l5: pct(vals, 5, line, true), und_season: pct(vals, 999, line, true) };
         row._pos = p.pos;
         ROWS.push(row);
       }
@@ -360,6 +379,10 @@ function detail(q) {
   const opp = g ? team(p.sport, p.team === g.away ? g.home : g.away) : null;
   if (SOCCER[p.sport] && !p.log.some(x => x.vals[stat] != null)) return { vals: [], meta: [], h2h: [], h2hMeta: [], prev: [], opp: opp ? opp.nick.toLowerCase() : null };   // passes, tackles: no numbers
   const sr = soccerRealDetail(p, stat, opp); if (sr) return sr;                // development: a real soccer player's games
+  if (isHockeyExtra(p.sport, stat)) {   // this season's games only: the hockey job writes no head-to-head and no last season for them
+    const lg = (shortSeason > 0 ? p.log.slice(0, shortSeason) : p.log).filter(x => x.vals[stat] != null);
+    return { vals: lg.map(x => x.vals[stat]), meta: lg.map(x => x.meta), h2h: [], h2hMeta: [], prev: [], opp: opp && hasBlocksLine(p) && stat === 'blocks' ? opp.nick.toLowerCase() : null };
+  }
   const vsOpp = opp ? p.log.filter(x => x.opp === opp.key) : [];
   const old = opp ? oldMeetings(p, stat, 6) : [];
   const r = rng('prev' + p.name + stat), [m, cv] = statBase(p, stat);
@@ -607,7 +630,8 @@ function nhlSkater(p) {
     const on = x.vals.shots_onGoal ?? 0, bl = Math.round(on * (isD ? 0.85 : 0.4) + r() * 1.5), mi = Math.round(on * 0.5 + r() * 1.4);
     const a = Math.min(x.vals.assists ?? 0, x.vals.points ?? 0), goals = Math.min(on, Math.max(0, (x.vals.points ?? 0) - a));
     return [metaDay(x.meta), x.opp, x.meta.includes('|vs|') ? 1 : 0, Math.round(60 * (isD ? 19 + 6 * p.w : 14 + 6 * p.w) + (r() - 0.5) * 200),
-      goals, a, on, Math.round((isD ? 1.6 : 0.6) * 2 * r()), Math.round(2.4 * r()), spread9(r, on + bl + mi, shape), on, bl, mi, spread9(r, goals, GOAL_SHAPE)];
+      goals, a, on, (v => x.vals.blocks ?? v)(Math.round((isD ? 1.6 : 0.6) * 2 * r())), (v => x.vals.hits ?? v)(Math.round(2.4 * r())),   // his game log's blocks and hits (the draws are still made, so nothing else moves)
+      spread9(r, on + bl + mi, shape), on, bl, mi, spread9(r, goals, GOAL_SHAPE)];
   });
   const opp = (SCHEDULE.find(s => s.sport === 'NHL' && (s.away === p.team || s.home === p.team)) || {});
   const foe = opp.away === p.team ? opp.home : opp.away;
@@ -662,7 +686,11 @@ const realTable = name => {
 function nhlZones(q) {
   const who = norm(q.get('player')).slice(3), club = norm(q.get('opp')).slice(3).toUpperCase();
   const p = PLAYERS.find(x => x.sport === 'NHL' && norm(x.name) === who);
-  return { pz: realTable('pz_nhl' + (NHL_REAL_AS[who] || who)) ?? (p ? nhlSkater(p) : null),
+  // A file that is a made-up skater's own table (same name and id: props-board-site/devdata/simulator-real-hockey)
+  // lends its photo only. The table itself is made fresh, so its dates never fall behind his game log's.
+  const real = realTable('pz_nhl' + (NHL_REAL_AS[who] || who)), mine = p ? nhlSkater(p) : null;
+  const photoOnly = real && mine && !NHL_REAL_AS[who] && norm(real.n) === norm(mine.n) && real.id === mine.id;
+  return { pz: photoOnly ? { ...mine, hs: real.hs || '' } : real ?? mine,
     tdz: realTable('tdz_nhl' + club.toLowerCase()) ?? NHL_LEAGUE.clubs[club] ?? null, pz2: null, tdz2: null };
 }
 

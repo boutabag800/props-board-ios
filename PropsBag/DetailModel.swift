@@ -166,6 +166,41 @@ final class DetailModel: ObservableObject {
         family.isEmpty ? siblings : family
     }
 
+    // MARK: Tabs of his own (hockey's hits, blocked shots and face-off wins: OwnLine.swift)
+
+    /// His games for one of those stats, out of the Game Log answer. No head-to-head and no last season: the hockey
+    /// job writes this season's games only.
+    private func ownData(_ stat: String) -> DetailData {
+        var d = DetailData()
+        if let log = gameLog {
+            d.games = OwnLine.games(labels: log.games, values: log.stats[stat]).map { GameVal(value: $0.value, meta: $0.label) }
+        }
+        return d
+    }
+
+    /// The tabs of his own on this card: each of the three stats his Game Log has numbers for and the board has no row
+    /// of (`board` is every prop the board has for him in this game). Each starts at the line the user last set for
+    /// it, else at the median of his last 20 games.
+    func ownProps(board: [Prop]) -> [Prop] {
+        guard let log = gameLog else { return [] }
+        let onBoard = Set(board.filter { !$0.own }.map(\.stat))
+        let numbers: (String) -> [Double] = { OwnLine.games(labels: log.games, values: log.stats[$0]).map(\.value) }
+        return OwnLine.tabs(sport: row.sport, game: row.game, onBoard: onBoard) { numbers($0).count }.map { stat in
+            Prop(own: stat, line: OwnLine.line(player: row.player, stat: stat) ?? OwnLine.startLine(numbers(stat)), like: row)
+        }
+    }
+
+    /// One press of the plus or the minus under a tab of his own: the line moves half a point and is kept for this
+    /// player and stat. The games stay as they are; only the bar to clear moves.
+    func stepOwnLine(up: Bool) {
+        guard row.own, let now = row.line else { return }
+        let next = OwnLine.stepped(now, up: up)
+        guard next != now else { return }
+        OwnLine.keep(next, player: row.player, stat: row.stat)
+        row = Prop(own: row.stat, line: next, like: row)
+        selected = nil
+    }
+
     // MARK: Loading
 
     /// Switches to another stat, or another line of the same stat, for the same player and game.
@@ -187,17 +222,25 @@ final class DetailModel: ObservableObject {
         token += 1
         let mine = token
         let p = row
-        let detailTask = Task { try? await API.shared.detail(p) }
-        let historyTask = Task { try? await API.shared.lineHistory(p) }
-        let oppTask = Task<OppStatResponse?, Never> {
-            if p.game.isEmpty { return nil }
-            return try? await API.shared.oppStat(p)
+        if p.own {
+            // a tab of his own: his games are already here (the Game Log answer), and there is no sportsbook to have a
+            // line history or prices. Nothing is asked of the server for the tab itself.
+            data = ownData(p.stat)
+            history = []
+            opp = OppStatResponse()
+        } else {
+            let detailTask = Task { try? await API.shared.detail(p) }
+            let historyTask = Task { try? await API.shared.lineHistory(p) }
+            let oppTask = Task<OppStatResponse?, Never> {
+                if p.game.isEmpty { return nil }
+                return try? await API.shared.oppStat(p)
+            }
+            let d = await detailTask.value, h = await historyTask.value, o = await oppTask.value
+            guard mine == token else { return }
+            data = d ?? DetailData()
+            history = h ?? []
+            opp = o ?? OppStatResponse()
         }
-        let d = await detailTask.value, h = await historyTask.value, o = await oppTask.value
-        guard mine == token else { return }
-        data = d ?? DetailData()
-        history = h ?? []
-        opp = o ?? OppStatResponse()
         loaded = true
 
         // Slower extras: each card fills in when its data arrives. Several of them also teach the
@@ -212,6 +255,11 @@ final class DetailModel: ObservableObject {
                 guard let self, self.family.isEmpty, self.row.player == p.player else { return }
                 var seen = Set<String>()
                 self.family = r.rows.filter { $0.player == p.player && $0.game == p.game && seen.insert($0.id).inserted }
+                // a tab of his own that was opened before this list came in, for a stat a sportsbook does post after
+                // all: show that row in its place
+                if self.row.own, let real = self.family.first(where: { $0.stat == self.row.stat && $0.isMain }) ?? self.family.first(where: { $0.stat == self.row.stat }) {
+                    self.show(real, side: self.side)
+                }
             }
         }
         Task { [weak self] in await self?.loadGameLog(p) }
@@ -345,7 +393,7 @@ final class DetailModel: ObservableObject {
         if st == "sv" { pos = "G" } else if let letter = hockey?.skater.pos, PRPos.key(letter) != nil { pos = letter } else { posRank = nil; return }
         await RefData.shared.ensureNHL()
         let t = await PosRankCache.shared.table(pos)
-        guard row.id == p.id else { return }   // another stat was picked while the table came
+        guard row.player == p.player, row.stat == p.stat else { return }   // another stat was picked while the table came (a move of his own line is the same stat)
         posRank = PosRankCard.make(prop: p, skater: hockey?.skater, table: t, pos: pos)
     }
 
@@ -419,7 +467,8 @@ final class DetailModel: ObservableObject {
     /// Head-to-head history can't be recovered this way: the backend only works out the opponent
     /// for the board's spelling.
     private func fillHistory(_ p: Prop, _ mine: Int) async {
-        guard mine == token, loaded, data.prev.isEmpty || data.h2h.isEmpty else { return }
+        // (a tab of his own has no last season and no head-to-head anywhere: the hockey job writes this season only)
+        guard mine == token, loaded, !p.own, data.prev.isEmpty || data.h2h.isEmpty else { return }
         let key = Fmt.norm(p.player)
         var candidates = [Fmt.playerName(p.player)]
         if let n = properName { candidates.append(n) }

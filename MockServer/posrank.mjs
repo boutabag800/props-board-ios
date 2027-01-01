@@ -64,7 +64,8 @@ export function makePosRankApi({ PLAYERS, NHL, rng, hash, norm, nhlId, START }) 
         const v = x.vals;
         if (goalie) { const sv = v.goalie_saves ?? 25, ga = Math.round(2 + rr() * 2); return { sv, ga, sa: sv + ga }; }
         const a = Math.min(v.assists ?? 0, v.points ?? 0), pts = v.points ?? 0, g = Math.min(pts - a, v.shots_onGoal ?? 0);
-        return { sog: v.shots_onGoal ?? 0, g, a, p: pts, ppp: Math.min(pts, poisson(rr, 0.2)), hit: poisson(rr, 1.5), blk: poisson(rr, 1) };
+        const ppp = Math.min(pts, poisson(rr, 0.2)), hit = poisson(rr, 1.5), blk = poisson(rr, 1);   // (drawn in this order, as before)
+        return { sog: v.shots_onGoal ?? 0, g, a, p: pts, ppp, hit: v.hits ?? hit, blk: v.blocks ?? blk };   // hits and blocks: his game log's
       });
       const prev = Array.from({ length: LAST_SEASON - Math.floor(rr() * 12) }, () => game(rr, p.w));
       pl.push(entry(goalie ? 8478000 + hash(p.name) % 1000 : nhlId(p), p.name, p.team, '', log, prev, keys));

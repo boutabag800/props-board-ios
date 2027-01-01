@@ -142,8 +142,35 @@ struct Prop: Identifiable, Hashable, Decodable {
     let hit: [String: Double]
     /// Under hit rate by window (pushes excluded, so not simply 100 minus the Over rate).
     let und: [String: Double]
+    /// True for a tab of the user's own on a hockey card (hits, blocked shots, face-off wins: OwnLine.swift): a stat the
+    /// board has no row of, with a line the user sets. It has no sportsbook, no prices and no hit rates of its own.
+    let own: Bool
 
     static let windows = ["l5", "l10", "l20", "l30", "season", "h2h"]
+
+    /// A tab of the user's own for `stat`, for the player and the game of `base`.
+    init(own stat: String, line: Double, like base: Prop) {
+        player = base.player
+        name = base.name
+        sport = base.sport
+        self.stat = stat
+        game = base.game
+        gameTimeRaw = base.gameTimeRaw
+        gameTime = base.gameTime
+        team = base.team
+        opp = base.opp
+        self.line = line
+        books = ""
+        prices = []
+        isMain = true
+        spark = []
+        avgL5 = nil
+        avgL10 = nil
+        hit = [:]
+        und = [:]
+        own = true
+        id = Prop.key(game: base.game, player: base.player, stat: stat, line: line, gameTime: base.gameTimeRaw)
+    }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: AnyKey.self)
@@ -177,6 +204,7 @@ struct Prop: Identifiable, Hashable, Decodable {
         }
         hit = h
         und = u
+        own = false
         id = Prop.key(game: game, player: player, stat: stat, line: line, gameTime: gameTimeRaw)
     }
 

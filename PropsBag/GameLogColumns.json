@@ -28,6 +28,9 @@
       { "stat": "assists", "label": "A", "mid": 1, "hi": 2 },
       { "stat": "points", "also": ["goals+assists"], "label": "PTS", "mid": 1, "hi": 2 },
       { "stat": "powerPlay_goals+assists", "label": "PPP", "mid": 1, "hi": 2 },
+      { "stat": "hits", "label": "HIT", "mid": 2, "hi": 4 },
+      { "stat": "blocks", "label": "BLK", "mid": 1, "hi": 3 },
+      { "stat": "faceOffs_won", "label": "FOW", "mid": 5, "hi": 10 },
       { "stat": "goalie_saves", "label": "SV", "mid": 20, "hi": 30 }
     ],
     "football": [

@@ -195,6 +195,7 @@ enum Fmt {
         "receiving receptions": "Receptions", "receiving targets": "Targets", "receiving yards": "Receiving Yards",
         "rushing + receiving yards": "Rushing + Receiving Yards", "rushing attempts": "Rush Attempts",
         "rushing longest rush": "Longest Rush", "rushing yards": "Rushing Yards", "touchdowns": "Touchdowns",
+        "face offs won": "Face-Off Wins",
     ]
     private static var prettyCache: [String: String] = [:]
 
@@ -233,7 +234,7 @@ enum Fmt {
         "kicking points": "KICK PTS", "passing + rushing yards": "PASS+RUSH YDS", "rushing + receiving yards": "RUSH+REC YDS",
         // hockey and baseball
         "goals": "G", "shots on goal": "SOG", "shots": "SOG", "saves": "SV", "blocked shots": "BLK SH",
-        "power play points": "PPP", "goals against": "GA", "hits": "HITS", "strikeouts": "K", "total bases": "TB",
+        "power play points": "PPP", "goals against": "GA", "hits": "HITS", "face-off wins": "FOW", "strikeouts": "K", "total bases": "TB",
         "runs": "R", "home runs": "HR", "runs batted in": "RBI", "rbis": "RBI", "stolen bases": "SB", "walks": "BB",
     ]
     private static var shortCache: [String: String] = [:]

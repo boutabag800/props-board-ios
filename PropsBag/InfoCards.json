@@ -36,6 +36,44 @@
       ]
     },
     {
+      "key": "statsOwn",
+      "title": "Hit Rate",
+      "sections": [
+        {
+          "h": "Hit Rate",
+          "t": "How often {player} finished {side} {line} {stat} in the games counted. The large number is the window picked at the top of the card, and the row under it shows every other window."
+        },
+        {
+          "h": "Your Line",
+          "t": "No sportsbook on your plan posts a line for {stat}, so the line is yours to set. The minus and the plus move it half a point at a time, and Over and Under pick the side. Every number on the card follows what you pick."
+        },
+        {
+          "h": "The Chart",
+          "t": "One bar for each game, oldest on the left. The line across it is your line, and the tinted band is where a game counts as a hit.",
+          "l": [
+            {
+              "m": "dot",
+              "c": "good",
+              "t": "A game that hit"
+            },
+            {
+              "m": "dot",
+              "c": "bad",
+              "t": "A game that missed"
+            }
+          ]
+        },
+        {
+          "h": "H2H And Last Season",
+          "t": "The games behind this tab come from the NHL's own box scores, and only this season's are kept. The H2H and last-season windows have no games for {stat}, so both show a dash."
+        },
+        {
+          "h": "Why This Matters",
+          "t": "A hit rate is only as good as the games behind it. Compare the short windows with the season: a change in role or form shows up in L5 and L10 before the season number moves."
+        }
+      ]
+    },
+    {
       "key": "form",
       "title": "Form",
       "sections": [

@@ -282,30 +282,22 @@ extension DetailModel {
 }
 
 /// Lays its children out left to right and wraps them onto the next line.
+///
+/// Measuring and placing share one arrangement (FlowRows.swift), made with the same width both times, so the rows that
+/// are drawn are always the rows whose height was reserved.
 struct FlowLayout: Layout {
     var spacing: CGFloat = 8
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let maxWidth = proposal.width ?? .infinity
-        var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0, width: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > maxWidth { y += row + spacing; x = 0; row = 0 }
-            x += size.width + spacing
-            row = max(row, size.height)
-            width = max(width, x - spacing)
-        }
-        return CGSize(width: width, height: y + row)
+        FlowRows.arrange(subviews.map { $0.sizeThatFits(.unspecified) }, width: proposal.width ?? .infinity, spacing: spacing).size
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
-        for s in subviews {
-            let size = s.sizeThatFits(.unspecified)
-            if x > bounds.minX, x + size.width > bounds.maxX { y += row + spacing; x = bounds.minX; row = 0 }
-            s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
-            x += size.width + spacing
-            row = max(row, size.height)
+        // `proposal` is the one the size was measured with
+        let width = FlowRows.placingWidth(proposed: proposal.width, bounds: bounds.width)
+        let frames = FlowRows.arrange(subviews.map { $0.sizeThatFits(.unspecified) }, width: width, spacing: spacing).frames
+        for (s, f) in zip(subviews, frames) {
+            s.place(at: CGPoint(x: bounds.minX + f.minX, y: bounds.minY + f.minY), proposal: ProposedViewSize(f.size))
         }
     }
 }

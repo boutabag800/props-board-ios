@@ -45,7 +45,8 @@ export function makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNa
       if (meta && !e) continue;                                  // he missed this game
       if (q.pos === 'G') { goalie = { name: q.name, sv: e ? e.vals.goalie_saves : int(r, 20, 36) }; continue; }
       const p = e ? e.vals.points : (r() < 0.45 ? (r() < 0.25 ? 2 : 1) : 0), a = e ? Math.min(e.vals.assists, p) : (p ? int(r, 0, Math.min(p, 2)) : 0);
-      rows.push({ name: q.name, pos: q.pos, g: p - a, a, sog: Math.max(e ? e.vals.shots_onGoal : int(r, 0, 4), p - a), toi: clamp(8 + (e ? e.min : int(r, 14, 40)) * 0.36, 8, 27) });
+      rows.push({ name: q.name, pos: q.pos, g: p - a, a, sog: Math.max(e ? e.vals.shots_onGoal : int(r, 0, 4), p - a), toi: clamp(8 + (e ? e.min : int(r, 14, 40)) * 0.36, 8, 27),
+        logHit: e ? e.vals.hits : undefined, logBlk: e ? e.vals.blocks : undefined });   // his game log's hits and blocks for this game, so the box score and the Game Log agree
     }
     for (let i = 0; rows.length < 18; i++) {
       const pos = want[rows.length], p = r() < 0.3 ? (r() < 0.2 ? 2 : 1) : 0, a = p ? int(r, 0, p) : 0;
@@ -56,7 +57,7 @@ export function makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNa
     while (sum(rows.map(x => x.a)) > 2 * sum(rows.map(x => x.g))) { const x = rows[int(r, 4, rows.length - 1)]; x.g++; x.sog = Math.max(x.sog, x.g); }
     for (const x of rows) {
       x.p = x.g + x.a; x.toi = Math.round(x.toi * 60) / 60;
-      x.ppp = x.p && r() < 0.35 ? int(r, 1, Math.min(x.p, 2)) : 0; x.blk = int(r, 0, x.pos === 'D' ? 3 : 1); x.hit = int(r, 0, 4); x.pim = r() < 0.12 ? 2 : 0;
+      x.ppp = x.p && r() < 0.35 ? int(r, 1, Math.min(x.p, 2)) : 0; x.blk = (v => x.logBlk ?? v)(int(r, 0, x.pos === 'D' ? 3 : 1)); x.hit = (v => x.logHit ?? v)(int(r, 0, 4)); x.pim = r() < 0.12 ? 2 : 0;
     }
     return { rows, goalie, score: sum(rows.map(x => x.g)) };
   }

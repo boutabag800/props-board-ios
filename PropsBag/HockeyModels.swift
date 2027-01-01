@@ -412,6 +412,9 @@ enum HockeyStat: String, CaseIterable {
         case "points", "goals+assists": return .p
         case "assists": return .a
         case "goals": return .g
+        // hits and blocked shots: the club tables have what each club allows of both (face-off wins are in no table)
+        case "hits": return .hit
+        case "blocks": return .blk
         default: return nil
         }
     }

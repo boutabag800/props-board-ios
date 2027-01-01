@@ -39,15 +39,22 @@ struct DetailView: View {
         m.teamCompare(ref.teamTable(m.row.sport)) != nil || m.lineups.contains { $0 != nil } || !ref.injuries(for: m.row).isEmpty
     }
 
-    /// One tab per stat this player has on the board for the same game, most-used props first.
+    /// One tab per stat this player has on the board for the same game, most-used props first. On a hockey card hits,
+    /// blocked shots and face-off wins come last, in that order, with a sportsbook's line or as tabs of his own
+    /// (OwnLine.swift): the same place every time.
     private var statTabs: [Prop] {
         var seen = Set<String>()
         let all = m.props(orElse: siblings)
-        let unique = (all.contains { $0.stat == m.row.stat } ? all : [m.row] + all).filter { seen.insert($0.stat).inserted }
-        return unique.sorted { a, b in
+        let unique = (m.row.own || all.contains { $0.stat == m.row.stat } ? all : [m.row] + all).filter { seen.insert($0.stat).inserted }
+        let sorted = unique.sorted { a, b in
             let ra = Fmt.statSortKey(a.stat, sport: m.row.sport), rb = Fmt.statSortKey(b.stat, sport: m.row.sport)
             return ra != rb ? ra < rb : Fmt.prettyStat(a.stat) < Fmt.prettyStat(b.stat)
         }
+        var own = m.ownProps(board: all)
+        if m.row.own, !own.contains(where: { $0.stat == m.row.stat }) { own.append(m.row) }   // the tab on screen stays
+        var byStat: [String: Prop] = [:]
+        for p in sorted + own where byStat[p.stat] == nil { byStat[p.stat] = p }
+        return OwnLine.order(board: sorted.map(\.stat), own: own.map(\.stat), sport: m.row.sport).compactMap { byStat[$0] }
     }
 
     /// A tap on a bar: the small bubble shows at once, the way it always has, and the game's page follows when the
@@ -131,15 +138,18 @@ struct DetailView: View {
                     ToolbarSpacer(.fixed, placement: .topBarTrailing)
                 }
             }
-            // a star is a pick, saved on the side this screen is showing
-            ToolbarItem(placement: .topBarTrailing) {
-                Button {
-                    Task { await board.toggleWatch(m.row, side: m.side) }
-                } label: {
-                    Image(systemName: board.isWatched(m.row) ? "star.fill" : "star")
+            // a star is a pick, saved on the side this screen is showing. A tab of his own has no star: there is no
+            // sportsbook's line to grade a pick against.
+            if !m.row.own {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button {
+                        Task { await board.toggleWatch(m.row, side: m.side) }
+                    } label: {
+                        Image(systemName: board.isWatched(m.row) ? "star.fill" : "star")
+                    }
+                    .tint(Theme.star)
+                    .accessibilityLabel(board.isWatched(m.row) ? "Remove from My Picks" : "Add to My Picks")
                 }
-                .tint(Theme.star)
-                .accessibilityLabel(board.isWatched(m.row) ? "Remove from My Picks" : "Add to My Picks")
             }
         }
         .task { await m.load() }
@@ -241,7 +251,9 @@ struct DetailView: View {
                               selection: m.row.stat) { stat in
                     // a stat opens on its regular line; the alternates are one tap away on the card
                     let all = m.props(orElse: siblings)
-                    guard let exact = all.first(where: { $0.stat == stat && $0.isMain }) ?? all.first(where: { $0.stat == stat }) else { return }
+                    // (a stat no sportsbook posts opens as a tab of his own, on the line he last set)
+                    guard let exact = all.first(where: { $0.stat == stat && $0.isMain }) ?? all.first(where: { $0.stat == stat })
+                        ?? m.ownProps(board: all).first(where: { $0.stat == stat }) else { return }
                     m.show(exact, side: board.filters.side(for: exact))
                 }
             }
@@ -359,6 +371,7 @@ struct StatisticsCard: View {
             PillSegmented(options: [PillOption(value: Side.over, title: "Over \(m.row.lineText)"),
                                     PillOption(value: Side.under, title: "Under \(m.row.lineText)")],
                           selection: $m.side)
+            if m.row.own { OwnLineStepper(m: m) }
             headline
             otherWindows
             if let thin = thinSampleNote {
@@ -422,12 +435,13 @@ struct StatisticsCard: View {
                 .foregroundStyle(Theme.text)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
-            if !m.row.isMain { TagText(text: "ALT LINE") }
+            if m.row.own { TagText(text: "YOUR LINE").accessibilityIdentifier("ownline.tag") } else if !m.row.isMain { TagText(text: "ALT LINE") }
             Spacer(minLength: 0)
         }
         // an overlay, so the "i" never makes the row taller
         .padding(.trailing, 30)
-        .overlay(alignment: .trailing) { InfoButton(ref: m.info("stats")) }
+        // (a tab of his own has its own card: the line is the user's to set, and two windows have no games)
+        .overlay(alignment: .trailing) { InfoButton(ref: m.info(m.row.own ? "statsOwn" : "stats")) }
     }
 
     /// The line switcher: the regular line and every alternate the board has for this stat. The
@@ -461,6 +475,8 @@ struct StatisticsCard: View {
         }
     }
 
+    // (the line of a tab of his own is set with OwnLineStepper, under this file's Statistics card)
+
     /// "1.5 Main" for the regular line, the bare number for an alternate.
     private func lineName(_ p: Prop) -> String { p.isMain ? "\(p.lineText) Main" : p.lineText }
     private func lineSpoken(_ p: Prop) -> String { p.isMain ? "\(p.lineText), the main line" : "\(p.lineText), an alternate line" }
@@ -469,7 +485,10 @@ struct StatisticsCard: View {
     /// and for an NHL skater the Matchup tile at the far right.
     private var headline: some View {
         let tile: AnyView? = {
-            if m.row.sport == "NHL", let h = m.hockey { return AnyView(HockeyMatchupTile(m: m, h: h, action: onMatchup)) }
+            // (a tab of his own for a stat no club table has, face-off wins, gets no Matchup tile)
+            if m.row.sport == "NHL", let h = m.hockey, !(m.row.own && HockeyStat.of(prop: m.row.stat) == nil) {
+                return AnyView(HockeyMatchupTile(m: m, h: h, action: onMatchup))
+            }
             if m.row.sport == "NCAAB", let c = m.college, c.tileGrade(prop: m.row.stat, over: m.side == .over) != nil {
                 return AnyView(CollegeMatchupTile(m: m, c: c, action: onMatchup))
             }
@@ -631,6 +650,68 @@ struct StatisticsCard: View {
         .foregroundStyle(Theme.text)
         .padding(10)
         .background(Theme.fill, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+// MARK: - The line of a tab of his own
+
+/// Under Over and Under on a tab of his own (hockey's hits, blocked shots and face-off wins): a minus, the line and a
+/// plus in one bar, half a point a press and never under 0.5, and the sentence that says why the line is his to set.
+struct OwnLineStepper: View {
+    @ObservedObject var m: DetailModel
+
+    private var line: Double { m.row.line ?? OwnLine.floor }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Text("Line").font(.system(size: 13, weight: .medium)).foregroundStyle(Theme.mute)
+                HStack(spacing: 2) {
+                    arrow("minus", label: "Lower the line by half a point", id: "ownline.minus", on: OwnLine.canLower(line)) { m.stepOwnLine(up: false) }
+                    Text(m.row.lineText)
+                        .font(.system(size: 12, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(Theme.onAccent)
+                        .contentTransition(.numericText())
+                        .frame(maxWidth: .infinity, minHeight: 28)
+                        .background {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .fill(Theme.accent)
+                                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Theme.rim, lineWidth: Theme.edgeWidth))
+                                .shadow(color: .black.opacity(0.14), radius: 2, y: 1)
+                        }
+                        .accessibilityLabel("Your line, \(m.row.lineText)")
+                        .accessibilityIdentifier("ownline.value")
+                    arrow("plus", label: "Raise the line by half a point", id: "ownline.plus", on: true) { m.stepOwnLine(up: true) }
+                }
+                .padding(3)
+                .background(Theme.chip, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(Theme.line.opacity(0.5), lineWidth: 1))
+                .sensoryFeedback(.selection, trigger: line)
+            }
+            Text(OwnLine.note)
+                .font(.system(size: 12))
+                .foregroundStyle(Theme.mute)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+                .accessibilityIdentifier("ownline.note")
+        }
+    }
+
+    private func arrow(_ symbol: String, label: String, id: String, on: Bool, action: @escaping () -> Void) -> some View {
+        Button {
+            withAnimation(.snappy(duration: 0.2)) { action() }
+        } label: {
+            Image(systemName: symbol)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(Theme.mute.opacity(on ? 1 : 0.35))
+                .frame(maxWidth: .infinity, minHeight: 28)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .disabled(!on)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(id)
     }
 }
 

@@ -149,7 +149,9 @@ func eq<T: Equatable>(_ got: T, _ want: T, _ name: String) {
     eq([PRRange.l5, .s, .p].map { $0.label(sid: "20262027") }, ["L5", "2026", "2025"], "range labels")
     eq(PRStat.key(forBoard: "goals+assists"), "p", "the board's second name for points")
     eq(PRStat.key(forBoard: "Goalie_Saves"), "sv", "goalie saves, whatever its case")
-    eq(PRStat.key(forBoard: "hits"), nil, "a stat with no rank")
+    eq([PRStat.key(forBoard: "hits"), PRStat.key(forBoard: "blocks")], ["hit", "blk"], "hits and blocks: the board's names of the tabs on a hockey card")
+    eq(PRStat.key(forBoard: "faceOffs_won"), nil, "a stat with no rank (no table has face-off wins)")
+    eq([PRStat.board["hit"], PRStat.board["blk"], PRStat.board["ga"]], [["hits"], ["blocks"], nil], "the rank stats' names on the board; goals against has none")
     let lg: (String) -> String? = { ["Aaa Club": "AAA", "Bbb Club": "BBB", "AAA": "AAA", "BBB": "BBB"][$0] }
     eq([prOpponent(game: "Aaa Club @ Bbb Club", boardTeam: "AAA", own: "AAA", club: lg), prOpponent(game: "Aaa Club @ Bbb Club", boardTeam: "BBB", own: "ZZZ", club: lg),
         prOpponent(game: "Aaa Club @ Nowhere", boardTeam: "AAA", own: "AAA", club: lg), prOpponent(game: "Aaa Club @ Bbb Club", boardTeam: "CCC", own: "CCC", club: lg)],
