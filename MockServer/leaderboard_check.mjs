@@ -331,7 +331,10 @@ try {
   check('numbers: net and best have at most two decimals, roi is a whole percent or null, risked counts graded entries', all.rows.every(x => Math.abs(x.net * 100 - Math.round(x.net * 100)) < 1e-6 && (x.roi === null || Number.isInteger(x.roi)) && (x.roi === null) === (x.risked === 0)));
   const rowOf = (b, n) => b.rows.find(x => x.name === n);
   const cass = rowOf(all, 'Cass Whitfield'), dax = rowOf(all, 'Dax Ferrow');
-  check('two people level on everything share a rank, and the next rank skips (all time)', cass && dax && cass.rank === dax.rank && same({ ...cass, u: 0, name: 0, avatar: 0 }, { ...dax, u: 0, name: 0, avatar: 0 }) && all.rows.filter(x => x.rank > cass.rank)[0].rank === cass.rank + 2);
+  // The made-up results move with the day of the week, and on some days (a Friday, for one) these two are last:
+  // then nobody is under them to show the skipped rank, and the board has to end with exactly the two of them.
+  const under = cass && all.rows.find(x => x.rank > cass.rank);
+  check('two people level on everything share a rank, and the next rank skips (all time)', cass && dax && cass.rank === dax.rank && same({ ...cass, u: 0, name: 0, avatar: 0 }, { ...dax, u: 0, name: 0, avatar: 0 }) && (under ? under.rank === cass.rank + 2 : all.rows.length === cass.rank + 1));
   const dCass = rowOf(day, 'Cass Whitfield'), dDax = rowOf(day, 'Dax Ferrow');
   check('...on the day board too (and their lock marks agree)', dCass && dDax && dCass.rank === dDax.rank && dCass.lock === dDax.lock);
   const ember = rowOf(all, 'Ember Quill');

@@ -228,6 +228,7 @@ const publicRow = (row, side) => { const { _und, _pos, ...rest } = row; return s
 let failWatch = 0;              // test helper: how many of the next watchlist saves to refuse (see /__failwatch)
 let shortSeason = 0;            // test helper: when set, every game log is cut to this many games (see /__short)
 let emptyBoard = false;         // test helper: when on, the board has no props at all (see /__empty)
+let oldCard = false;            // test helper: when on, /api/nbacard refuses football and hockey, as a server from before round 20 does (see /__oldcard)
 let noSoccerTables = false;     // test helper: when on, every soccer table is missing, as before the soccer job has run (see /__nosoccer)
 const RECORD_SAMPLES = (() => {
   const src = ROWS.filter(r => r.is_main && r.sport === 'NBA').slice(0, 4), results = ['hit', 'miss', 'push', 'dnp'];
@@ -412,13 +413,20 @@ function oppStat(q) {
 const extraNames = new Map();
 function makeNameOnce(k) { if (!extraNames.has(k)) extraNames.set(k, makeName(k)); return extraNames.get(k); }
 
+// Since round 20 the route also answers for football and hockey, which ask it for teammates (Filter By). Like the real
+// route it reads the same four stat names for every sport, so football's `extra` is empty and hockey's holds only
+// assists and points; a teammate is listed when he has a log in the stat asked for.
 function nbaCard(q) {
   const p = findPlayer(q.get('player'), q.get('sport')), stat = q.get('stat');
   if (!p) return { pos: '', extra: {}, mates: [] };
+  const hoops = ['NBA', 'WNBA', 'NCAAB', 'WNCAAB'].includes(p.sport);
   const series = k => ({ vals: p.log.map(x => k === 'minutes' ? x.min : (x.vals[k] ?? 0)), meta: p.log.map(x => x.meta) });
-  const mates = PLAYERS.filter(m => m.sport === p.sport && m.team === p.team)
+  const has = (m, k) => m.log.some(x => x.vals[k] !== undefined);
+  const mates = PLAYERS.filter(m => m.sport === p.sport && m.team === p.team && (hoops || has(m, stat)))
     .map(m => ({ player: m.name, pos: m.pos, vals: m.log.map(x => x.vals[stat] ?? 0), meta: m.log.map(x => x.meta) }));
-  return { pos: p.pos, extra: { minutes: series('minutes'), points: series('points'), assists: series('assists'), threePointersMade: series('threePointersMade') }, mates };
+  const extra = {};
+  for (const k of ['minutes', 'points', 'assists', 'threePointersMade']) if (hoops || (k !== 'minutes' && has(p, k))) extra[k] = series(k);
+  return { pos: p.pos, extra, mates };
 }
 
 function lineup(q) {
@@ -673,6 +681,7 @@ const server = http.createServer(async (req, res) => {
   if (await D.publicRoute(req, res, u)) return;   // sign-in, the made-up Discord, its test helpers and pictures
   if (await L.publicRoute(req, res, u)) return;   // /__lb and /__clock
   if (M.helper(route, q, send, res)) return;   // /__movers?empty=&history=
+  if (route === '/__oldcard') { oldCard = q.get('on') !== '0'; return send(res, 200, { ok: true, note: oldCard ? '/api/nbacard refuses NFL and NHL, like an older server (test helper)' : '/api/nbacard answers for NFL and NHL again' }); }
   if (route === '/__failwatch') { failWatch = Number(q.get('n')) || 1; return send(res, 200, { ok: true, note: `the next ${failWatch} watchlist save(s) will be refused (test helper)` }); }
   if (route === '/__short') {
     shortSeason = Math.max(0, Math.floor(Number(q.get('n')) || 0));
@@ -750,7 +759,10 @@ const server = http.createServer(async (req, res) => {
     case '/api/game': return send(res, 200, realGameAnswer(q) ?? gameApi(q));
     case '/api/linehistory': return send(res, 200, lineHistory(q));
     case '/api/oppstat': return send(res, 200, oppStat(q));
-    case '/api/nbacard': return send(res, 200, nbaCard(q));
+    case '/api/nbacard': {   // basketball, and since round 20 football and hockey; any other sport is refused, like the real route
+      if (!['NBA', 'WNBA', 'NCAAB', 'WNCAAB', 'NFL', 'NHL'].includes(q.get('sport') || 'NBA') || (oldCard && ['NFL', 'NHL'].includes(q.get('sport')))) return send(res, 400, { error: 'bad sport' });
+      return send(res, 200, nbaCard(q));
+    }
     case '/api/zones': return send(res, 200, norm(q.get('player')).startsWith('nhl') || norm(q.get('opp')).startsWith('nhl') ? nhlZones(q) : zones(q));
     case '/api/lineup': return send(res, 200, lineup(q));
     case '/api/dvp': {

@@ -1,6 +1,6 @@
 import Foundation
 
-// Command-line check of the position-rank math (PropsBoard/PosRankMath.swift): the cases of the website's
+// Command-line check of the position-rank math (PropsBag/PosRankMath.swift): the cases of the website's
 // tests/posrank_test.mjs, with the same inputs and the same expected results. It prints one line per failure
 // and "N passed, M failed", and exits non-zero on a failure. Build and run: see README.md. (It is built with
 // -parse-as-library, so the checks sit in one @main function.)

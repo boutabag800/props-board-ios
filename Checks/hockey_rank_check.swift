@@ -1,8 +1,8 @@
 import Foundation
 
-// Check of the hockey matchup rank (PropsBoard/HockeyRank.swift): the one function behind the card's Matchup tile
+// Check of the hockey matchup rank (PropsBag/HockeyRank.swift): the one function behind the card's Matchup tile
 // and the board's DVP and GRADE. Build and run:
-//   swiftc -O -parse-as-library PropsBoard/HockeyRank.swift Checks/hockey_rank_check.swift -o /tmp/hockey_rank_check && /tmp/hockey_rank_check
+//   swiftc -O -parse-as-library PropsBag/HockeyRank.swift Checks/hockey_rank_check.swift -o /tmp/hockey_rank_check && /tmp/hockey_rank_check
 var pass = 0, fail = 0
 func eq<T: Equatable>(_ got: T, _ want: T, _ name: String) {
     if got == want { pass += 1 } else { fail += 1; print("FAIL \(name)\n   got  \(got)\n   want \(want)") }

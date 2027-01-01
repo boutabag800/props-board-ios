@@ -271,7 +271,7 @@ export function makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey }
   // ---------- website pages ----------
   const page = (res, code, title, body, headers = {}) => { res.writeHead(code, { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...headers }); res.end(body); };
   const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-  const errorPage = (res, code, sentence, headers) => page(res, code, 'Props Board', `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Props Board</title></head><body style="font-family:-apple-system,sans-serif;max-width:30em;margin:3em auto;padding:0 1em"><p>${esc(sentence)}</p><p><a href="/">Back To Props Board</a></p></body></html>`, headers);
+  const errorPage = (res, code, sentence, headers) => page(res, code, 'PropsBag', `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>PropsBag</title></head><body style="font-family:-apple-system,sans-serif;max-width:30em;margin:3em auto;padding:0 1em"><p>${esc(sentence)}</p><p><a href="/">Back To PropsBag</a></p></body></html>`, headers);
   const ERR = {
     canceled: [400, 'Sign-in was canceled.'], blocked: [403, 'This account has been blocked.'],
     taken: [409, 'This Discord account already has its own account here. Sign in with Discord, then use Have An Older Account? to join them.'],
@@ -297,7 +297,7 @@ export function makeDiscord({ SEED, IS_ADMIN, PORT, send, readBody, ROWS, wkey }
     const links = PEOPLE.map(p => { const c = rid(12); codes.set(c, { person: p, exp }); return `<a class="person" href="/auth/discord/callback?code=${c}&amp;state=${state}"><b>${esc(p.name)}</b><small>@${esc(p.handle)} - ${esc(p.about)}</small></a>`; }).join('\n');
     page(res, 200, 'Mock Discord', `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Mock Discord</title>
 <style>body{font-family:-apple-system,sans-serif;background:#313338;color:#fff;max-width:28em;margin:2em auto;padding:0 1em}a.person{display:block;background:#5865f2;color:#fff;text-decoration:none;border-radius:10px;padding:18px 16px;margin:12px 0;font-size:1.2em}a.person small{display:block;font-size:.7em;opacity:.85;margin-top:4px}a.cancel{color:#b5bac1;display:inline-block;margin-top:12px}</style></head>
-<body><h1>Mock Discord</h1><p>Props Board wants to know who you are. Pick a made-up person to sign in as. This is a local test page, not the real Discord.</p>
+<body><h1>Mock Discord</h1><p>PropsBag wants to know who you are. Pick a made-up person to sign in as. This is a local test page, not the real Discord.</p>
 ${links}
 <a class="cancel" href="/auth/discord/callback?error=access_denied&amp;state=${state}">Cancel</a></body></html>`);
   }

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds Props for a connected iPhone, installs it and opens it.
+# Builds PropsBag for a connected iPhone, installs it and opens it.
 #
 #   ./install-on-iphone.sh              the first connected iPhone
 #   ./install-on-iphone.sh "My iPhone"  a phone picked by name
@@ -46,12 +46,12 @@ fi
 read -r device udid name <<< "$found"
 
 build() {
-  xcodebuild -project PropsBoard.xcodeproj -scheme PropsBoard -configuration Debug \
+  xcodebuild -project PropsBag.xcodeproj -scheme PropsBag -configuration Debug \
     -destination "$1" -destination-timeout 15 -derivedDataPath build \
     -allowProvisioningUpdates -allowProvisioningDeviceRegistration -quiet build
 }
 
-echo "Building Props for ${name}..."
+echo "Building PropsBag for ${name}..."
 # Building for the phone itself also registers a new phone with your Apple account, but Xcode
 # needs the phone unlocked for that. If it fails, build for any iPhone instead, which is enough
 # for a phone that is already registered.
@@ -66,17 +66,17 @@ if ! build "id=${udid}"; then
 fi
 
 echo "Installing on ${name}..."
-if ! xcrun devicectl device install app --device "$device" build/Build/Products/Debug-iphoneos/PropsBoard.app; then
+if ! xcrun devicectl device install app --device "$device" build/Build/Products/Debug-iphoneos/PropsBag.app; then
   echo
   echo "The phone refused the app. If the error above mentions the maximum number of installed"
   echo "apps, delete one of your own apps from the phone (a free Apple account allows three)."
   exit 1
 fi
 
-echo "Opening Props..."
+echo "Opening PropsBag..."
 if xcrun devicectl device process launch --device "$device" Mr.Tea.PropsBoard > /dev/null 2>&1; then
-  echo "Done. Props is open on ${name}."
+  echo "Done. PropsBag is open on ${name}."
 else
-  echo "Installed, but the phone wouldn't open it. Unlock the phone and tap Props. If it says the"
+  echo "Installed, but the phone wouldn't open it. Unlock the phone and tap PropsBag. If it says the"
   echo "developer isn't trusted, allow it under Settings > General > VPN & Device Management."
 fi

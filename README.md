@@ -1,4 +1,4 @@
-# Props (iOS)
+# PropsBag (iOS)
 
 Native SwiftUI client for the Props board at `props-board.pages.dev`. It uses the same backend and the same login as the website, laid out for iPhone, with a few features borrowed from props.cash and Outlier.
 
@@ -10,7 +10,7 @@ Native SwiftUI client for the Props board at `props-board.pages.dev`. It uses th
 | **Movers** | Shortlists worked out from one league's main lines: hot streaks, top performers, target defenses (NBA), best prices and players running hot. |
 | **My Picks** | The props you star. They are stored with your account, together with the side you starred, and are the same list the website calls its watchlist. The tab shows each pick's prices (tap a book to follow its price), what the picks come to as one parlay (odds, break-even chance, return for a stake), and how past picks turned out. |
 | **Dashboard** | The website's admin dashboard, shown only when the admin is logged in: add an account, approve or deny sign-up requests, reset or set a password, remove an account. |
-| **Settings** | Account, theme (system, light, dark), odds format. |
+| **Settings** | Account, theme (Peach, Dark, or Match The Phone), odds format. |
 
 The star is the only way to add a pick. Earlier builds had a separate Watchlist tab and a "My picks" slip kept on the phone (the + button); they are one list now. Picks left in the old slip for games still to come are offered once on the My Picks tab, to star or discard.
 
@@ -30,7 +30,7 @@ For NHL skaters the card has three hockey pieces, laid out like the props.cash a
 
 The gold Team Breakdown button (the website's "Team info") sits at the top right and opens the same sheet as the website: team records, projected lineup, injury report (one team at a time, with a toggle) and team rankings (each side set to Offense Rank or Defense Rank, with a button that swaps them).
 
-Every card has a round **i** that opens an information card: a few short sections on what the card shows, how to read each part and why it matters, with the player, opponent, stat and line of the prop on screen filled in. The text lives in `PropsBoard/InfoCards.json`, and the website carries the same text word for word (the backend project's `tests/info_check.py` compares the two), so a change is made in the JSON first and then copied to the page.
+Every card has a round **i** that opens an information card: a few short sections on what the card shows, how to read each part and why it matters, with the player, opponent, stat and line of the prop on screen filled in. The text lives in `PropsBag/InfoCards.json`, and the website carries the same text word for word (the backend project's `tests/info_check.py` compares the two), so a change is made in the JSON first and then copied to the page.
 
 Wherever a card names another player (teammates, the opponent's game log, the lineup, the injury report, a hockey club's recent games), the name is a link when that player has props on the board. It opens that player's card on the same stat when there is one, and Back returns to the card it was tapped on. A name is linked only when it matches exactly one player on the board.
 
@@ -40,7 +40,7 @@ For men's college basketball the card has the pieces the NBA card already had (R
 
 Champions League (UCL) and MLS appear as sport tabs after NHL, with the competition's logo, positions G, D, M and F in the filter sheet, the stat tabs in the order Shots On Target, Shots, Goals, Assists, Goals + Assists, Cards, Fouls, Saves, Offsides, Passes and Tackles (short names SOT, SH, G, AST, G+A, CARD, FOUL, SV, OFF, PASS, TKL), and club logos found by ESPN id in a small league index that is fetched once per session. A prop ESPN has no per-player numbers for (passes, tackles) still shows and opens its card in the no-games state. When the daily soccer job has posted the player's table, the card also gets the player's position beside his name, season windows named as the competition does (26/27, 2026), Recent Trends with the tabs Minutes, Shots, SOT and Assists, Games Played counted over every competitive game his club has played, and a **Filter By** row with Home or Away and the competition of the next game. The Game Filters sheet then shows only the soccer controls: Venue, Competition, and a Stat Filter that draws the chosen stat game by game and keeps the games inside a From and To range; the chips and the sheet are two views of the same settings. Without the tables the card is the plain one, and the rest of what a soccer card does not show (Matchup tile, Pos Rank, Team Breakdown, the game page behind a bar) is left out on purpose.
 
-The prop's screen has a **Game Log** card under Form: every game the player has played this season, newest first, one row for each and one column for each stat the board keeps, with the date and the opponent staying in place while the stat columns slide sideways. Each number sits in a box that is green, yellow or pink by how big it is for that stat (the same cut-offs for every player, less is better for turnovers, interceptions thrown, fouls and cards), and a dash means no number that game. The column of the stat on screen has its name in the accent color, and the table slides just far enough to show it. Ten rows show, and Show More opens the rest. The card is asked for once when a player's screen opens (`/api/gamelog`) and kept while the stat, line or side changes; with no answer, or from a server that does not have the route yet, there is no card. The columns and cut-offs are in `PropsBoard/GameLogColumns.json`, shared word for word with the website, and the rules are in `PropsBoard/GameLogMath.swift` (Foundation only). Run its check with `swiftc -O -parse-as-library PropsBoard/GameLogMath.swift Checks/gamelog_math_check.swift -o /tmp/gamelog_math_check && /tmp/gamelog_math_check`; it runs every case of the website's `tests/gamelog_cases.json`, prints one line per failure and "N checks passed, M failed", and exits non-zero on a failure. The mock answers `/api/gamelog` from the same made-up numbers as `/api/detail` (one basketball player, Ugo Ashby, has gaps on purpose), and `node MockServer/gamelog_check.mjs` proves it.
+The prop's screen has a **Game Log** card under Form: every game the player has played this season, newest first, one row for each and one column for each stat the board keeps, with the date and the opponent staying in place while the stat columns slide sideways. Each number sits in a box that is green, yellow or pink by how big it is for that stat (the same cut-offs for every player, less is better for turnovers, interceptions thrown, fouls and cards), and a dash means no number that game. The column of the stat on screen has its name in the accent color, and the table slides just far enough to show it. Ten rows show, and Show More opens the rest. The card is asked for once when a player's screen opens (`/api/gamelog`) and kept while the stat, line or side changes; with no answer, or from a server that does not have the route yet, there is no card. The columns and cut-offs are in `PropsBag/GameLogColumns.json`, shared word for word with the website, and the rules are in `PropsBag/GameLogMath.swift` (Foundation only). Run its check with `swiftc -O -parse-as-library PropsBag/GameLogMath.swift Checks/gamelog_math_check.swift -o /tmp/gamelog_math_check && /tmp/gamelog_math_check`; it runs every case of the website's `tests/gamelog_cases.json`, prints one line per failure and "N checks passed, M failed", and exits non-zero on a failure. The mock answers `/api/gamelog` from the same made-up numbers as `/api/detail` (one basketball player, Ugo Ashby, has gaps on purpose), and `node MockServer/gamelog_check.mjs` proves it.
 
 Under the first card there is an **Also Trending** card: the player's other props for the same game that are on a run, by the same rule as the Hot Streaks list on Market Movers (which now uses the same function). It lists the main line of each stat, other than the one on screen, that went Over or Under in at least 8 of the last 10 games (at least 5 games on file, a game on the line counts for neither side), one per stat, best first, with the best price on the board for that side in the user's odds format and a count such as 9 of 10. Lines priced shorter than about -350 are left out, and alternate lines never appear. A tap on a row shows that prop on that side, like choosing its stat tab, and brings the screen back to the top. With no prop on a run there is no card.
 
@@ -49,6 +49,8 @@ Each piece of information has one home. The lineup and the injury report are onl
 Titles, tabs, buttons, menu options and field names are in title case ("My Picks", "Team Breakdown"); sentences and notes are written as sentences.
 
 The keyboard goes away the same way on every screen: swipe down anywhere above it. The swipe can start on the text box itself, and it works where there is nothing to scroll, such as a chat channel with no messages. In chat a tap on the messages does it too, and a search list still puts the keyboard away as soon as it is scrolled. Number pads have no Return key, so the screens that use one (Stake, the leaderboard guess, the number rows in Filters, Minimum Minutes, Slip Payouts) show a Done bar above the keyboard. iOS gives an app no say over a swipe that starts on the keys themselves.
+
+The main card of an NBA, WNBA, NFL or NHL player has a **Filter By** row under its chart: chips for tonight's side (Home or Away), the opponent's rank against his position (`DvP 24th`) and against everybody (`DRank 16th`), and the stat that says how much he plays (`Min 30+`, or for football `Att`, `Car` or `Tgt`); **More** adds tonight's rest group, Wins, Losses and All Filters. A rank chip that is on shows its run of ranks with Strongest, Average and Weakest and a slider for each end. The filters button beside the window bar opens the same filters as a sheet with a section for each: Players (With or W/O a teammate), Games (wins or losses, and by how much), Rest, Opponent, Stat Filters (another of his stats with a least and a most), Secondary Chart (another stat drawn as dots over the bars), Defense vs Position Rank and Overall Defense Rank, with the hit rate of what is left at the top and Reset and View at the bottom. The rules are in `PropsBag/GameFilters.swift` (Foundation only; `swiftc -O -parse-as-library PropsBag/GameFilters.swift Checks/game_filters_check.swift -o /tmp/game_filters_check && /tmp/game_filters_check` prints "all 70 checks passed"), the facts they ask about are gathered in `FilterBy.swift`, and the contract both clients follow is `props-board-site/tests/filters_contract.md`. Football and hockey cards also have Recent Trends (from the Game Log's lists), Games Played, Teammates and Roster Insights once the server answers `/api/nbacard` for them; a server that refuses simply leaves those and the Players section out.
 
 ### Where the borrowed features came from
 
@@ -75,9 +77,9 @@ The app has no backend of its own. It calls the props-board API with the same co
 
 ## Run it
 
-1. Open `PropsBoard.xcodeproj` in Xcode and run the `PropsBoard` scheme on a Simulator or your phone. Or build from the command line:
+1. Open `PropsBag.xcodeproj` in Xcode and run the `PropsBag` scheme on a Simulator or your phone. Or build from the command line:
    ```bash
-   xcodebuild -project PropsBoard.xcodeproj -scheme PropsBoard -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
+   xcodebuild -project PropsBag.xcodeproj -scheme PropsBag -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
    ```
 2. Log in with your Props board username and password.
 
@@ -94,7 +96,7 @@ It builds, signs, installs and opens the app. Four things on Apple's side can st
 - **Sign-in rejected.** The Apple account under Xcode › Settings › Accounts has to be signed in. The script can't ask for a password, so sign in there first.
 - **Three-app limit.** A free Apple developer account allows three of your own apps on a phone at once. Delete one from the phone to make room.
 - **Not trusted.** The first time, allow the developer on the phone under Settings › General › VPN & Device Management.
-- **Seven days.** A free account signs an app for 7 days. When Props stops opening, run the script again.
+- **Seven days.** A free account signs an app for 7 days. When PropsBag stops opening, run the script again.
 
 ## Developing without the live site
 
@@ -112,7 +114,7 @@ xcrun simctl launch booted Mr.Tea.PropsBoard -props.serverURL http://localhost:8
 
 The mock's test account is an admin, with sample accounts and sign-up requests behind the Dashboard tab. Start it with `MOCK_ADMIN=0` to log in as an ordinary account instead (no Dashboard tab).
 
-Four test helpers: `GET /__expire` ends every session (of every kind), to test the quiet re-login; `GET /__failwatch?n=1` makes the mock refuse the next star that is saved; `GET /__short?n=1` cuts every game log to that many games, to test a player who has only just come back (`n=0` puts the full logs back); and `GET /__empty` takes every prop off the board, to test an empty list (`/__empty?on=0` puts them back).
+Five test helpers: `GET /__oldcard?on=1` makes `/api/nbacard` refuse football and hockey, as a server from before the Filter By round does (`on=0` puts it back); `GET /__expire` ends every session (of every kind), to test the quiet re-login; `GET /__failwatch?n=1` makes the mock refuse the next star that is saved; `GET /__short?n=1` cuts every game log to that many games, to test a player who has only just come back (`n=0` puts the full logs back); and `GET /__empty` takes every prop off the board, to test an empty list (`/__empty?on=0` puts them back).
 
 The mock has made-up hockey tables too, in the shapes the backend's daily hockey job writes, goals by zone included, and it answers `/api/players`. For development only, `NHL_REAL_DIR=/path/to/a/folder` serves real tables from a folder that job wrote in its dry run (`nhl_shots.py --dry`), and `NHL_REAL_AS="made-up name=real name"` shows a real skater's table on a made-up skater's card.
 
@@ -124,7 +126,7 @@ The mock has made-up hockey tables too, in the shapes the backend's daily hockey
 
 `MockServer/posrank.mjs` makes up the five NHL position tables behind the Pos Rank tile and screen (`/api/dvp?sport=nhlrc|nhlrl|nhlrr|nhlrd|nhlrg`, contract `props-board-site/tests/posrank_contract.md`): about 40 to 60 players a position and 25 goalies, every player of the mock board in his own table with the id of his shot table, exact ties, players with 3, 7 and 15 games, players with no last season, a rank missing for one club, games over the next four days, and one player the board spells differently (listed in `al`). The mock's `/api/props` also takes `offset` (at most 500 rows a page). For development only, `NHL_REAL_DIR` serves `dvp_nhlrc.json` ... `dvp_nhlrg.json` from the job's dry run too. To check it, run `node MockServer/posrank_check.mjs` (starts the mock on a spare port, prints the pass and fail counts, exits non-zero on a failure).
 
-The Pos Rank math (`PropsBoard/PosRankMath.swift`, Foundation only) has a command-line check holding the cases of the website's `tests/posrank_test.mjs`: build and run it with `swiftc -O -parse-as-library PropsBoard/PosRankMath.swift Checks/posrank_math_check.swift -o /tmp/posrank_math_check && /tmp/posrank_math_check`. It prints one line per failure and "N passed, M failed", and exits non-zero on a failure.
+The Pos Rank math (`PropsBag/PosRankMath.swift`, Foundation only) has a command-line check holding the cases of the website's `tests/posrank_test.mjs`: build and run it with `swiftc -O -parse-as-library PropsBag/PosRankMath.swift Checks/posrank_math_check.swift -o /tmp/posrank_math_check && /tmp/posrank_math_check`. It prints one line per failure and "N passed, M failed", and exits non-zero on a failure.
 
 `MockServer/nfl.mjs` makes up the football defense tables behind the football matchup grade, Matchup Overview, Key Defense card, the recent-players list and Target Defenses (`/api/dvp?sport=nfl` and `?sport=nflvs`, contract `props-board-site/tests/nfl_dvp_contract.md`, sections 1 and 2): all 32 clubs with what each defense allowed per game to quarterbacks, running backs, wide receivers and tight ends, six past games a club, the `names` map (real abbreviations and nicknames; two clubs share Los Angeles and two New York, so a city alone is never enough), and the mock board's own football players as the vs rows, with only the stats that mean something for their group. `GET /__dvp?nfl=0` makes both tables absent, as on the live site before the nightly job has posted them (`nfl=1` brings them back; the app keeps a loaded table for a session, so relaunch it after using the helper). To check it, run `node MockServer/nfl_dvp_check.mjs` (starts the mock on a spare port, prints the pass and fail counts and the grade the app should show for one player of each group, exits non-zero on a failure).
 
@@ -187,17 +189,21 @@ The mock has its own clock and its own test helpers (all GET, no login): `/__clo
 
 To check all of it, run `node MockServer/leaderboard_check.mjs`. It starts the mock on a spare port, walks every route and every error code, recomputes people's weeks from their entries and compares them with the boards, prints one line per check and the pass and fail counts, stops the mock and exits non-zero if anything failed.
 
+`Checks/` also holds two tools that are not checks: `button_centering.swift` measures how centered the contents of every shape in a screenshot are, and `title_wordmark.swift` makes the title picture on the Props tab (`PropsBagWordmark`) from the badge's own lettering, filled with the bottom bar's leather and trimmed in cream. Each file starts with how to build and run it.
+
 ## Project structure
 
-Hand-written project using Xcode's file-system-synchronized group (same approach as VantageIOS): any `.swift` file added under `PropsBoard/` is picked up without editing the project file. No package dependencies.
+Hand-written project using Xcode's file-system-synchronized group (same approach as VantageIOS): any `.swift` file added under `PropsBag/` is picked up without editing the project file. No package dependencies.
 
-- `PropsBoardApp.swift`: app entry, tab bar, login screen, settings
+- `PropsBagApp.swift`: app entry, tab bar, login screen, settings
 - `Session.swift`, `Keychain.swift`, `ServerConfig.swift`: login state, saved login, server URL
 - `APIClient.swift`: every endpoint the app calls
 - `Models.swift`: `Decodable` types for the API's JSON, read leniently so an odd field never drops a whole response
 - `PropMath.swift`: best price, edge, recent form, matchup grade, and `FilterState` (the filters, the query they build, saved filter sets)
 - `BoardModel.swift`, `BoardView.swift`, `PropRowView.swift`, `FilterSheet.swift`: the board
 - `DetailModel.swift`, `DetailView.swift`, `DetailCards.swift`: the prop detail screen
+- `GameFilters.swift`, `FilterBy.swift`, `FilterByViews.swift`: Filter By on the pro cards (the rules; the facts of each game and the chips; the chip row, the rank run and the sheet)
+- `BottomBar.swift`: the app's own bar along the bottom (brown leather, the chosen tab on a pill), the keyboard watcher that hides it, and the back button
 - `ShotChart.swift`: the NBA shot chart (court drawing, source buttons, matchup insights)
 - `HockeyModels.swift`, `HockeyCards.swift`, `HockeyMatchup.swift`: the NHL shot tables, the Shot Chart and Shot Outcomes cards, and the Matchup page
 - `InfoCards.swift`, `InfoCards.json`: the round "i", the information card it opens, and the text of every card
@@ -213,7 +219,8 @@ Hand-written project using Xcode's file-system-synchronized group (same approach
 - `MoversView.swift`: the Movers tab
 - `MyPicksView.swift`: the My Picks tab (starred props, their prices, the parlay sums, results) and the one-time carry-over of the old on-device slip
 - `AdminView.swift`: the Dashboard tab (admin only)
+- `Theme.swift`: the colors (the peach set and the slate set), the card and chip fills with their brown and cream edges, logos
 - `RefData.swift`: defense-vs-position tables, team records and rankings, player positions, logos and injuries, fetched once per session
-- `Teams.swift`, `Formatting.swift`, `Theme.swift`: league tables, odds and date formatting, colours
+- `Teams.swift`, `Formatting.swift`: league tables, odds and date formatting
 
 Props is a research tool. It doesn't place bets, hold money or connect to a sportsbook.

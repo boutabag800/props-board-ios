@@ -1,7 +1,7 @@
 import Foundation
 
-// Check of the sentence under the football recent-players list (PropsBoard/FootballNote.swift). Build and run:
-//   swiftc -O -parse-as-library PropsBoard/FootballNote.swift Checks/football_note_check.swift -o /tmp/football_note_check && /tmp/football_note_check
+// Check of the sentence under the football recent-players list (PropsBag/FootballNote.swift). Build and run:
+//   swiftc -O -parse-as-library PropsBag/FootballNote.swift Checks/football_note_check.swift -o /tmp/football_note_check && /tmp/football_note_check
 var pass = 0, fail = 0
 func eq(_ got: String, _ want: String, _ name: String) {
     if got == want { pass += 1 } else { fail += 1; print("FAIL \(name)\n   got  \(got)\n   want \(want)") }

@@ -64,7 +64,7 @@ async function appSignIn(i, link) {
   const code = (/^propsboard:\/\/auth\?code=(.+)$/.exec(cb.loc || '') || [])[1];
   return { cb, code, verifier, challenge };
 }
-const errPage = (r, status, word) => r.status === status && /text\/html/.test(r.headers.get('content-type')) && r.text.includes('Back To Props Board') && r.text.includes('href="/"') && (!word || r.text.includes(word));
+const errPage = (r, status, word) => r.status === status && /text\/html/.test(r.headers.get('content-type')) && r.text.includes('Back To PropsBag') && r.text.includes('href="/"') && (!word || r.text.includes(word));
 const longPw = () => 'Lt' + crypto.randomBytes(5).toString('hex') + '9x';
 
 try {

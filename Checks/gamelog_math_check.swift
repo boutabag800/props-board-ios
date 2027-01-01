@@ -1,12 +1,12 @@
 import Foundation
 
-// Command-line check of the Game Log and Also Trending rules (PropsBoard/GameLogMath.swift) against the cases both
+// Command-line check of the Game Log and Also Trending rules (PropsBag/GameLogMath.swift) against the cases both
 // clients must answer the same way: props-board-site/tests/gamelog_cases.json (made by tests/gamelog_cases.py from
 // tests/gamelog_contract.md). It prints one line per failure and "N checks passed, M failed", and exits non-zero on
 // a failure. Build and run:
-//   swiftc -O -parse-as-library PropsBoard/GameLogMath.swift Checks/gamelog_math_check.swift -o /tmp/gamelog_math_check
+//   swiftc -O -parse-as-library PropsBag/GameLogMath.swift Checks/gamelog_math_check.swift -o /tmp/gamelog_math_check
 //   /tmp/gamelog_math_check [gamelog_columns.json [gamelog_cases.json]]
-// The two paths default to ../props-board-site/tests/. It also proves that PropsBoard/GameLogColumns.json
+// The two paths default to ../props-board-site/tests/. It also proves that PropsBag/GameLogColumns.json
 // is byte for byte the columns file.
 
 var pass = 0, fail = 0
@@ -35,8 +35,8 @@ func num(_ v: Any?) -> Double? {
     }
 
     // the copy the app carries is the shared file, word for word
-    let appCopy = FileManager.default.contents(atPath: "PropsBoard/GameLogColumns.json")
-    ok(appCopy != nil && appCopy == FileManager.default.contents(atPath: colsPath), "PropsBoard/GameLogColumns.json equals \(colsPath)")
+    let appCopy = FileManager.default.contents(atPath: "PropsBag/GameLogColumns.json")
+    ok(appCopy != nil && appCopy == FileManager.default.contents(atPath: colsPath), "PropsBag/GameLogColumns.json equals \(colsPath)")
     ok(GLColumns.parse(appCopy ?? Data()) != nil, "the app's copy of the columns reads")
 
     // ---- the cut-off of every column of every set ----
