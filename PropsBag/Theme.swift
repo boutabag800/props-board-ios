@@ -86,6 +86,19 @@ enum Theme {
     /// the dashed "line" drawn across charts
     static let rule = dyn(0x5B4BC4, 0xB3A4F5)
     static let gold = dyn(0x9A6B00, 0xFFD36B)
+    /// The basketball shot chart: its floor, the lines drawn on it, the numbers written on it, and the two zone colors
+    /// that are neither green nor red. The slate set is the web board's dark court with its grays. In the peach set
+    /// nothing is gray (the owner asked for "no gray anywhere that's not within theme", 2027-01-01): a tan floor, brown
+    /// lines, the theme's ink, the soft brown where the defense is average and the tan where it has no rank. The
+    /// website's peach chart is drawn in the same five colors.
+    static let courtFloor = dyn(Peach.tanLight, 0x101012)
+    static let courtLine = dyn(0x84431F, 0xFFFFFF, lightAlpha: 0.4, darkAlpha: 0.2)
+    static let courtInk = dyn(0x3B160B, 0xFFFFFF)
+    static let zoneAverage = dyn(0x7A4A35, 0x777777)
+    static let zoneUnknown = dyn(Peach.tan, 0x555555)
+    /// What is written on a colored cell of the Game Log. The slate set uses the ink of the palette the app shares
+    /// with the website (`dark`, a near-black); the peach set uses the theme's own deep brown, so no letters are black.
+    static func cellInk(dark: UInt32) -> Color { dyn(0x3B160B, dark) }
     static let star = Color(red: 0.96, green: 0.70, blue: 0.0)
     static let hiBg = Color(red: 76 / 255, green: 195 / 255, blue: 138 / 255).opacity(0.18)
     static let mdBg = Color(red: 232 / 255, green: 184 / 255, blue: 75 / 255).opacity(0.18)
@@ -109,6 +122,14 @@ enum ThemePref: String, CaseIterable, Identifiable {
         case .dark: return .dark
         }
     }
+}
+
+extension View {
+    /// For a screen built from the system's form (Settings, the Filters sheet): words with no color of their own
+    /// take the theme's ink instead of the system's black. The peach set has no gray or black (the owner's rule,
+    /// 2027-01-01). It also takes over a button drawn as plain words, so such a button inside the form is given
+    /// its link color by hand; that is why this is not applied to the whole app.
+    func themeInk() -> some View { foregroundStyle(Theme.text, Theme.mute, Theme.mute) }
 }
 
 struct Card: ViewModifier {

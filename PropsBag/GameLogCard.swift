@@ -18,6 +18,12 @@ private extension Color {
         let digits = hex.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
         self.init(UIColor(hex: UInt32(digits, radix: 16) ?? 0))
     }
+
+    /// The color of the numbers on a colored cell: the palette's ink ("#10151B") in the slate theme, the theme's
+    /// deep brown in the peach one.
+    static func glInk(_ hex: String) -> Color {
+        Theme.cellInk(dark: UInt32(hex.trimmingCharacters(in: CharacterSet(charactersIn: "#")), radix: 16) ?? 0)
+    }
 }
 
 // MARK: - Game Log
@@ -239,7 +245,7 @@ struct GameLogCard: View {
         Text(text)
             .font(.system(size: 12.5, weight: .semibold))
             .monospacedDigit()
-            .foregroundStyle(fill == nil ? Theme.mute : Color(glHex: colors.ink))
+            .foregroundStyle(fill == nil ? Theme.mute : Color.glInk(colors.ink))
             .frame(width: width, height: Self.rowHeight)
             .background {
                 if let fill { RoundedRectangle(cornerRadius: 5, style: .continuous).fill(fill) }

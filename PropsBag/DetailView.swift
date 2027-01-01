@@ -168,7 +168,8 @@ struct DetailView: View {
     private var header: some View {
         VStack(spacing: 8) {
             VStack(spacing: 2) {
-                PlayerBadge(name: m.row.player, size: 50)
+                // his photo when the card has one (hockey, college basketball), the initials disc otherwise and while it loads
+                HockeyHeadshot(name: m.row.player, url: m.photo, size: 50)
                     .overlay(alignment: .bottomTrailing) {
                         if let logo = ref.logo(for: m.row) ?? m.soccer?.club?.logoURL {
                             LogoView(url: logo, size: 20)

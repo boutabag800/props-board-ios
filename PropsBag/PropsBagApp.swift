@@ -36,8 +36,14 @@ struct PropsBagApp: App {
         // the system's segmented switches take the same look as the app's own: the chosen part in the loud color
         let seg = UISegmentedControl.appearance()
         seg.selectedSegmentTintColor = UIColor(Theme.accent)
+        // ...and the track under it is the theme's tan instead of the system's gray wash
+        seg.backgroundColor = UIColor(Theme.chip)
         seg.setTitleTextAttributes([.foregroundColor: UIColor(Theme.onAccent)], for: .selected)
         seg.setTitleTextAttributes([.foregroundColor: UIColor(Theme.text)], for: .normal)
+        // a screen's title in the bar at the top is the theme's ink, not the system's black
+        let bar = UINavigationBar.appearance()
+        bar.titleTextAttributes = [.foregroundColor: UIColor(Theme.text)]
+        bar.largeTitleTextAttributes = [.foregroundColor: UIColor(Theme.text)]
     }
 
     var body: some Scene {
@@ -375,7 +381,7 @@ struct SettingsView: View {
     private var form: some View {
         Form {
             Group {
-                Section("Account") {
+                Section {
                     HStack(spacing: 12) {
                         AvatarView(url: session.avatar, name: session.displayName, size: 44)
                         VStack(alignment: .leading, spacing: 2) {
@@ -395,6 +401,9 @@ struct SettingsView: View {
                             .foregroundStyle(Theme.mute)
                     }
                     Button("Log Out", role: .destructive) { confirmLogout = true }
+                        .foregroundStyle(Theme.bad)
+                } header: {
+                    Text("Account").foregroundStyle(Theme.mute)
                 }
                 if session.canLink {
                     Section {
@@ -404,26 +413,29 @@ struct SettingsView: View {
                         ConnectDiscordButton()
                     }
                 }
-                Section("Display") {
+                Section {
                     Picker("Theme", selection: $prefs.theme) {
                         ForEach(ThemePref.allCases) { Text($0.label).tag($0) }
                     }
                     Picker("Odds Format", selection: $prefs.odds) {
                         ForEach(OddsFormat.allCases) { Text($0.label).tag($0) }
                     }
+                } header: {
+                    Text("Display").foregroundStyle(Theme.mute)
                 }
                 Section {
-                    LabeledContent("Lines Last Updated", value: board.meta.lastUpdated.map { Fmt.gameTime($0) } ?? "–")
-                    LabeledContent("Server", value: server.baseURL.host ?? server.urlString)
+                    // a row's value is the softer brown, where the system would use its gray
+                    LabeledContent("Lines Last Updated") { Text(board.meta.lastUpdated.map { Fmt.gameTime($0) } ?? "–").foregroundStyle(Theme.mute) }
+                    LabeledContent("Server") { Text(server.baseURL.host ?? server.urlString).foregroundStyle(Theme.mute) }
                 } header: {
-                    Text("Data")
+                    Text("Data").foregroundStyle(Theme.mute)
                 } footer: {
-                    Text("Game times are shown in Central time. Lines and hit rates come from your PropsBag server; injuries come from ESPN's public feed.")
+                    Text("Game times are shown in Central time. Lines and hit rates come from your PropsBag server; injuries come from ESPN's public feed.").foregroundStyle(Theme.mute)
                 }
                 Section {
                     Text("PropsBag is a research tool. It doesn't place bets, hold money or connect to a sportsbook. My Picks are the props you star: they are saved with your account, and the website shows the same list as its watchlist.")
                         .font(.footnote)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.mute)
                 }
             }
             // the rows are the color of the app's cards instead of the system's white
@@ -431,6 +443,7 @@ struct SettingsView: View {
             }
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
+            .themeInk()
             .navigationTitle("Settings")
             .sheet(isPresented: $showOlder) { LinkAccountSheet() }
             .confirmationDialog("Log out of PropsBag?", isPresented: $confirmLogout, titleVisibility: .visible) {

@@ -22,6 +22,7 @@ struct FilterSheet: View {
                     savedSection
                     Section {
                         Button("Reset Filters", role: .destructive) { board.resetFilters() }
+                            .foregroundStyle(Theme.bad)
                     }
                 }
                 // the rows are the color of the app's cards instead of the system's white
@@ -30,6 +31,7 @@ struct FilterSheet: View {
             // the sheet stands on the app's page instead of the system's gray
             .scrollContentBackground(.hidden)
             .background(Theme.bg)
+            .themeInk()
             .navigationTitle("Filters")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -56,7 +58,8 @@ struct FilterSheet: View {
         HStack {
             Text(title)
             Spacer()
-            TextField(placeholder, text: text)
+            // the hint is the theme's softer brown, not the system's gray
+            TextField(title, text: text, prompt: Text(placeholder).foregroundStyle(Theme.mute))
                 .keyboardType(signed ? .numbersAndPunctuation : .decimalPad)
                 .focused($numberBox, equals: title)
                 .multilineTextAlignment(.trailing)
@@ -74,9 +77,9 @@ struct FilterSheet: View {
             }
             .pickerStyle(.segmented)
         } header: {
-            Text("Side")
+            Text("Side").foregroundStyle(Theme.mute)
         } footer: {
-            Text("Under shows the Under hit rate and Under odds. Stronger shows whichever side has hit more often in the window below. Both shows the Over and the Under for every prop.")
+            Text("Under shows the Under hit rate and Under odds. Stronger shows whichever side has hit more often in the window below. Both shows the Over and the Under for every prop.").foregroundStyle(Theme.mute)
         }
     }
 
@@ -92,9 +95,9 @@ struct FilterSheet: View {
                 numberRow("At Least %", $board.filters.windowMin, "no limit")
                 numberRow("At Most %", $board.filters.windowMax, "no limit")
             } header: {
-                Text("Hit Rate")
+                Text("Hit Rate").foregroundStyle(Theme.mute)
             } footer: {
-                Text("Applies to the side shown. The upper limit is applied to the props already loaded.")
+                Text("Applies to the side shown. The upper limit is applied to the props already loaded.").foregroundStyle(Theme.mute)
             }
             Section {
                 numberRow("L5 %", $board.filters.minL5, "any")
@@ -102,13 +105,13 @@ struct FilterSheet: View {
                 numberRow("L20 %", $board.filters.minL20, "any")
                 numberRow("Season %", $board.filters.minSeason, "any")
             } header: {
-                Text("Minimum Over Hit Rate")
+                Text("Minimum Over Hit Rate").foregroundStyle(Theme.mute)
             }
         }
     }
 
     private var gameSection: some View {
-        Section("Game") {
+        Section {
             Picker("Day", selection: $board.filters.day) {
                 Text("All").tag("")
                 ForEach(board.dayOptions, id: \.value) { d in Text(d.label).tag(d.value) }
@@ -132,6 +135,8 @@ struct FilterSheet: View {
                 Text("Main Lines Only").tag("main")
                 Text("Alternate Lines Only").tag("alt")
             }
+        } header: {
+            Text("Game").foregroundStyle(Theme.mute)
         }
     }
 
@@ -140,9 +145,9 @@ struct FilterSheet: View {
             numberRow("From", $board.filters.minLine, "e.g. 0.5")
             numberRow("To", $board.filters.maxLine, "e.g. 20.5")
         } header: {
-            Text("Line")
+            Text("Line").foregroundStyle(Theme.mute)
         } footer: {
-            Text("Filters on the line itself, so you can keep the short props without going through odds.")
+            Text("Filters on the line itself, so you can keep the short props without going through odds.").foregroundStyle(Theme.mute)
         }
     }
 
@@ -152,16 +157,16 @@ struct FilterSheet: View {
                 numberRow("Min Odds", $board.filters.oddsMin, "e.g. -200", signed: true)
                 numberRow("Max Odds", $board.filters.oddsMax, "e.g. +150", signed: true)
             } header: {
-                Text("Odds")
+                Text("Odds").foregroundStyle(Theme.mute)
             } footer: {
-                Text("American odds. Matches if any sportsbook offers odds in this range.")
+                Text("American odds. Matches if any sportsbook offers odds in this range.").foregroundStyle(Theme.mute)
             }
             Section {
                 numberRow("Minimum", $board.filters.formMin, "e.g. 1")
             } header: {
-                Text("Recent Form")
+                Text("Recent Form").foregroundStyle(Theme.mute)
             } footer: {
-                Text("How far the last-5 average sits past the line, in standard deviations of that player's own last 10. Lines under 6 are skipped. The market often moves on this, so treat it as a shortlist.")
+                Text("How far the last-5 average sits past the line, in standard deviations of that player's own last 10. Lines under 6 are skipped. The market often moves on this, so treat it as a shortlist.").foregroundStyle(Theme.mute)
             }
         }
     }
@@ -175,23 +180,26 @@ struct FilterSheet: View {
             if let p = board.presets.first(where: { $0.name == board.presetName }) {
                 Text(FilterState.describe(preset: p.data).joined(separator: " · "))
                     .font(.footnote)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.mute)
                 Button("Delete \u{201C}\(p.name)\u{201D}", role: .destructive) {
                     Task { await board.deletePreset(p.name) }
                 }
+                .foregroundStyle(Theme.bad)
             }
             Button("Save These Filters…") {
                 newName = board.presetName
                 saveError = nil
                 askName = true
             }
+            // a button drawn as plain words keeps the link color (the sheet's own ink would take it over)
+            .foregroundStyle(Theme.link)
             if let saveError {
                 Text(saveError).font(.footnote).foregroundStyle(Theme.bad)
             }
         } header: {
-            Text("Saved Filters")
+            Text("Saved Filters").foregroundStyle(Theme.mute)
         } footer: {
-            Text("Saved sets are stored with your account, so they also appear on the website.")
+            Text("Saved sets are stored with your account, so they also appear on the website.").foregroundStyle(Theme.mute)
         }
     }
 }

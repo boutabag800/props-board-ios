@@ -19,6 +19,14 @@ final class DetailModel: ObservableObject {
     /// The college basketball tables for this player and game: nil for other sports and when the job has not posted them.
     @Published private(set) var college: CollegeContext?
     private var collegeKey = ""
+    /// The player's own photo for the top of the card, when one of the card's tables has one: a hockey skater's headshot
+    /// from his shot table (the daily hockey job takes its address from the NHL's feed), a goalie's from his position's
+    /// rank table, a college player's from ESPN. nil for everyone else, who keep the initials disc.
+    var photo: URL? {
+        if let u = hockey?.skater.headshot { return u }
+        if let s = posRank?.me.hs, !s.isEmpty, let u = URL(string: s) { return u }
+        return college?.player?.photoURL
+    }
     /// The player's soccer table (Champions League and MLS): nil for other sports and when the job has not posted it.
     @Published private(set) var soccer: SoccerPlayer?
     private var soccerKey = ""

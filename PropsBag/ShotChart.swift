@@ -8,7 +8,8 @@ import SwiftUI
 /// The web board's court, in its own 300 x 262 drawing space.
 private enum Court {
     static let size = CGSize(width: 300, height: 262)
-    static let floor = Color(red: 0x10 / 255, green: 0x10 / 255, blue: 0x12 / 255)
+    /// the theme's own floor: the web board's dark court in the slate set, tan in the peach one
+    static let floor = Theme.courtFloor
     static let hoop = Color(red: 1, green: 0xB3 / 255, blue: 0x5C / 255)
 
     /// The three-point arc runs from (18, 177) to (282, 177) with radius 142.
@@ -86,12 +87,13 @@ private struct ZoneInfo {
 }
 
 /// The web board's three defence colours: green where the opponent allows a top-10 percentage,
-/// red where it allows a bottom-10 one, grey in between.
+/// red where it allows a bottom-10 one, and the theme's neutral in between (grey in the slate set, the soft
+/// brown in the peach one, which has no grey).
 private enum DefenseTone {
     static let weak = Color(red: 0x3F / 255, green: 0xAE / 255, blue: 0x7A / 255)
-    static let average = Color(white: 0x77 / 255)
+    static let average = Theme.zoneAverage
     static let strong = Color(red: 0xD9 / 255, green: 0x53 / 255, blue: 0x4F / 255)
-    static let unknown = Color(white: 0x55 / 255)
+    static let unknown = Theme.zoneUnknown
 
     static func color(_ rank: Int?) -> Color {
         guard let rank else { return unknown }
@@ -119,12 +121,12 @@ struct ShotCourt: View {
             for layer in Court.paintOrder {
                 ctx.fill(layer.path, with: .color(DefenseTone.color(zones[layer.zone].rank).opacity(0.62)))
             }
-            ctx.stroke(Court.lines, with: .color(.white.opacity(0.2)), lineWidth: 1.5)
+            ctx.stroke(Court.lines, with: .color(Theme.courtLine), lineWidth: 1.5)
             ctx.stroke(Court.basket, with: .color(Court.hoop), lineWidth: 2)
 
             // `baseline` is where the web board's SVG puts the text; the centre sits about a third of the size above it
             func write(_ text: String, x: CGFloat, baseline: CGFloat, size: CGFloat, bold: Bool = true, opacity: Double = 1) {
-                ctx.draw(Text(text).font(.system(size: size, weight: bold ? .bold : .regular)).foregroundColor(.white.opacity(opacity)),
+                ctx.draw(Text(text).font(.system(size: size, weight: bold ? .bold : .regular)).foregroundColor(Theme.courtInk.opacity(opacity)),
                          at: CGPoint(x: x, y: baseline - size * 0.35), anchor: .center)
             }
             func label(_ zone: Int, baseline: CGFloat, size: CGFloat, share: Bool = true) {
