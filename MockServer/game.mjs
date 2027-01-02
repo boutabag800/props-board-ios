@@ -12,7 +12,10 @@ export function makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNa
   const clock = min => { const s = Math.round(min * 60); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
   const cache = new Map();          // game id -> { game, mins }
   const where = new Map();          // game id -> [sport, team, meta]
-  const gameId = (sport, teamAb, meta) => (sport + teamAb + metaDay(meta).replace(/-/g, '')).toLowerCase().replace(/[^a-z0-9]/g, '');
+  // One id for one game of a club: its day, the opponent and the side. (With the day alone, a club's made-up "past game" and a
+  // player's logged game on the same date shared one page, whichever was asked for first: after 6 PM Central, when the two
+  // lists fall on the same dates, a Game Log row could open a game the player was not in.)
+  const gameId = (sport, teamAb, meta) => { const p = String(meta).split('|'); return (sport + teamAb + metaDay(meta).replace(/-/g, '') + (p[1] === '@' ? 'at' : 'vs') + (p[2] || '')).toLowerCase().replace(/[^a-z0-9]/g, ''); };
 
   // ---- running totals: flat pairs [minute, total after that minute] ----
   const minutes = (r, n, mins) => Array.from({ length: n }, () => int(r, 1, mins)).sort((a, b) => a - b);
@@ -46,7 +49,7 @@ export function makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNa
       if (q.pos === 'G') { goalie = { name: q.name, sv: e ? e.vals.goalie_saves : int(r, 20, 36) }; continue; }
       const p = e ? e.vals.points : (r() < 0.45 ? (r() < 0.25 ? 2 : 1) : 0), a = e ? Math.min(e.vals.assists, p) : (p ? int(r, 0, Math.min(p, 2)) : 0);
       rows.push({ name: q.name, pos: q.pos, g: p - a, a, sog: Math.max(e ? e.vals.shots_onGoal : int(r, 0, 4), p - a), toi: clamp(8 + (e ? e.min : int(r, 14, 40)) * 0.36, 8, 27),
-        logHit: e ? e.vals.hits : undefined, logBlk: e ? e.vals.blocks : undefined });   // his game log's hits and blocks for this game, so the box score and the Game Log agree
+        logHit: e ? e.vals.hits : undefined, logBlk: e ? e.vals.blocks : undefined, logPim: e ? e.vals.penaltyMinutes : undefined });   // his game log's hits, blocks and penalty minutes for this game, so the box score and the Game Log agree
     }
     for (let i = 0; rows.length < 18; i++) {
       const pos = want[rows.length], p = r() < 0.3 ? (r() < 0.2 ? 2 : 1) : 0, a = p ? int(r, 0, p) : 0;
@@ -57,7 +60,7 @@ export function makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNa
     while (sum(rows.map(x => x.a)) > 2 * sum(rows.map(x => x.g))) { const x = rows[int(r, 4, rows.length - 1)]; x.g++; x.sog = Math.max(x.sog, x.g); }
     for (const x of rows) {
       x.p = x.g + x.a; x.toi = Math.round(x.toi * 60) / 60;
-      x.ppp = x.p && r() < 0.35 ? int(r, 1, Math.min(x.p, 2)) : 0; x.blk = (v => x.logBlk ?? v)(int(r, 0, x.pos === 'D' ? 3 : 1)); x.hit = (v => x.logHit ?? v)(int(r, 0, 4)); x.pim = r() < 0.12 ? 2 : 0;
+      x.ppp = x.p && r() < 0.35 ? int(r, 1, Math.min(x.p, 2)) : 0; x.blk = (v => x.logBlk ?? v)(int(r, 0, x.pos === 'D' ? 3 : 1)); x.hit = (v => x.logHit ?? v)(int(r, 0, 4)); x.pim = (v => x.logPim ?? v)(r() < 0.12 ? 2 : 0);
     }
     return { rows, goalie, score: sum(rows.map(x => x.g)) };
   }

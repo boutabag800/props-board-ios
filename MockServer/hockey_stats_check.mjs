@@ -3,9 +3,12 @@
 // face-off wins (the contract is props-board-site/tests/hockey_stats_contract.md). Starts the mock server on a spare
 // port, logs in with the seed login (never printed), and checks
 //   - the Game Log answer: every skater has hits and blocks, only a center has face-off wins, a goalie has none;
+//     every skater also has time on ice (minutes), penalty minutes and plus/minus, which are Game Log columns only;
 //   - the board: no row of hits or face-off wins at all, and a blocked-shots row only for a few defensemen, with
 //     DraftKings as its one sportsbook;
-//   - /api/detail for the three: this season's games only, equal to the Game Log, no head-to-head, no last season;
+//   - /api/detail for the three, also with own=1 and when the board has no row of the stat: this season's games equal to
+//     the Game Log, head-to-head (this season's meetings, then last season's, with their labels), last season, and
+//     tonight's opponent; a blocked-shots row's head-to-head rate on the board is counted from the same meetings;
 //   - that a skater's hits and blocks are the same numbers everywhere the app shows them: his shot table
 //     (/api/zones), the position table (/api/dvp?sport=nhlr…) and the box score of a past game (/api/game);
 //   - the development folder of real photos (NHL_REAL_DIR): a file that is a made-up skater's own table lends its
@@ -64,18 +67,21 @@ const skaters = [...players.values()].filter(r => r.pos !== 'G'), goalies = [...
 check('the board has NHL skaters and goalies', skaters.length >= 12 && goalies.length >= 2, `${skaters.length} skaters, ${goalies.length} goalies`);
 check('no board row of hits', !rows.some(r => r.stat === 'hits'));
 check('no board row of face-off wins', !rows.some(r => r.stat === 'faceOffs_won'));
+const LOG_ONLY = ['toi', 'penaltyMinutes', 'plusMinus'];
+check('no board row of time on ice, penalty minutes or plus/minus: they are Game Log columns only', !rows.some(r => LOG_ONLY.includes(r.stat)));
 const blk = rows.filter(r => r.stat === 'blocks');
 check('a few blocked-shots rows', blk.length >= 1 && blk.length <= skaters.length / 2, String(blk.length));
 check('every blocked-shots row is a defenseman\'s', blk.every(r => r.pos === 'D'), blk.map(r => r.pos).join(','));
 check('DraftKings is its one sportsbook', blk.every(r => r.book === 'draftkings' && String(r.books).split(',').length === 1 && String(r.books).startsWith('draftkings|')), blk.map(r => r.books).join(' ; '));
 check('one main line each, no alternates', blk.every(r => r.is_main === 1) && new Set(blk.map(r => r.player)).size === blk.length);
-check('its head-to-head rate is empty (the hockey job writes none)', blk.every(r => r.hit_h2h == null));
+check('its head-to-head rate is filled too', blk.every(r => typeof r.hit_h2h === 'number'));
 check('its other rates are filled', blk.every(r => ['hit_l5', 'hit_l10', 'hit_l20', 'hit_season'].every(k => typeof r[k] === 'number')));
 
 // ---- the Game Log answer, /api/detail, and the same numbers everywhere ----
 const tables = {};
 for (const pos of ['C', 'LW', 'RW', 'D']) tables[pos] = (await get('/api/dvp?sport=nhlr' + LETTER[pos])).json.dvp;
-let logOK = true, fowOK = true, fowCenters = 0, detailOK = true, zonesOK = true, rankOK = true, boxOK = true, boxSeen = 0;
+let moreOK = true, iceOK = true;
+let logOK = true, fowOK = true, fowCenters = 0, detailOK = true, zonesOK = true, rankOK = true, boxOK = true, boxSeen = 0, h2hOK = true, prevOK = true, ownOK = true, boardOK = true;
 const why = {}, note = (k, s) => { why[k] ||= s; };
 for (const r of skaters) {
   const gl = (await get(`/api/gamelog?player=${enc(r.player)}&sport=NHL`)).json;
@@ -87,10 +93,23 @@ for (const r of skaters) {
   if (!r.pos && z) r.pos = { C: 'C', L: 'LW', R: 'RW', D: 'D' }[z.pos] || '';   // the players list leaves two players' positions blank, on purpose
   if (r.pos === 'C') { fowCenters++; if (!whole('faceOffs_won')) { fowOK = false; note('fow', `${r.player}: a center without face-off wins`); } }
   else if ('faceOffs_won' in st) { fowOK = false; note('fow', `${r.player} (${r.pos}) has face-off wins`); }
+  // the Game Log's three: minutes on the ice, penalty minutes, plus/minus
+  if (!(LOG_ONLY.every(k => Array.isArray(st[k]) && st[k].length === n) && st.toi.every(v => typeof v === 'number' && v >= 8 && v <= 27)
+    && st.penaltyMinutes.every(v => [0, 2, 4].includes(v)) && st.plusMinus.every(v => Number.isInteger(v) && v >= -4 && v <= 4))) { moreOK = false; note('more', `${r.player}: time on ice, penalty minutes or plus/minus`); }
+  if (z && !same(z.g.map(x => x[3]), (st.toi || []).map(v => Math.round(v * 60)))) { iceOK = false; note('ice', `${r.player}: the shot table's time on ice differs from the Game Log's`); }
   // /api/detail
   for (const k of EXTRA.filter(x => x in st)) {
     const d = (await get(`/api/detail?player=${enc(r.player)}&sport=NHL&stat=${k}&game=${enc(r.game)}`)).json;
-    if (!(same(d.vals, st[k]) && same(d.meta, gl.games) && same(d.h2h, []) && same(d.h2hMeta, []) && same(d.prev, []))) { detailOK = false; note('detail', `${r.player} ${k}: detail differs from the Game Log`); }
+    if (!(same(d.vals, st[k]) && same(d.meta, gl.games))) { detailOK = false; note('detail', `${r.player} ${k}: detail differs from the Game Log`); }
+    // head-to-head: this season's meetings with tonight's opponent first (the Game Log's own numbers), then older ones; last season; the opponent
+    const own = (await get(`/api/detail?player=${enc(r.player)}&sport=NHL&stat=${k}&game=${enc(r.game)}&own=1`)).json;
+    const oppKey = (own.h2hMeta[0] || '').split('|')[2], meetIdx = gl.games.map((t, i) => t.split('|')[2] === oppKey ? i : -1).filter(i => i >= 0);
+    const okH = own.h2h.length >= 2 && own.h2h.length === own.h2hMeta.length && own.h2h.every(v => Number.isInteger(v) && v >= 0) && own.h2hMeta.every(t => /^\d{1,2}\/\d{1,2}\|(vs|@)\|\S+$/.test(t))
+      && same(own.h2h.slice(0, meetIdx.length), meetIdx.map(i => st[k][i])) && same(own.h2hMeta.slice(0, meetIdx.length), meetIdx.map(i => gl.games[i]));
+    if (!okH) { h2hOK = false; note('h2h', `${r.player} ${k}: head-to-head ${JSON.stringify(own.h2h)} ${JSON.stringify(own.h2hMeta)}`); }
+    if (!(own.prev.length >= 40 && own.prev.every(v => Number.isInteger(v) && v >= 0))) { prevOK = false; note('prev', `${r.player} ${k}: last season ${own.prev.length} games`); }
+    if (!(typeof own.opp === 'string' && own.opp === r.opp && same(own.h2h, d.h2h) && same(own.prev, d.prev))) { ownOK = false; note('own', `${r.player} ${k}: opp ${own.opp} vs ${r.opp}`); }
+    if (k === 'blocks') { const b = blk.find(x => x.player === r.player); if (b && b.hit_h2h !== Math.round(100 * own.h2h.filter(v => v > b.line).length / own.h2h.length)) { boardOK = false; note('board', `${r.player}: board ${b.hit_h2h}`); } }
   }
   if (!(z && z.g.length === n && same(z.g.map(x => x[7]), st.blocks) && same(z.g.map(x => x[8]), st.hits))) { zonesOK = false; note('zones', `${r.player}: the shot table's blocks or hits differ`); }
   // the position table: season totals, and the last five
@@ -104,18 +123,27 @@ for (const r of skaters) {
     const me = g && g.game && g.player ? g.game.pl[String(g.player.id)] : null;
     if (!me) continue;
     boxSeen++;
+    if (!(me.st.toi === st.toi[i] && me.st.pim === st.penaltyMinutes[i])) { iceOK = false; note('ice', `${r.player} ${gl.games[i]}: the box score says ${me.st.toi} minutes and ${me.st.pim} PIM; the Game Log ${st.toi[i]}, ${st.penaltyMinutes[i]}`); }
     if (!(me.st.hit === st.hits[i] && me.st.blk === st.blocks[i])) { boxOK = false; note('box', `${r.player} ${gl.games[i]}: the box score says ${me.st.hit} hits, ${me.st.blk} blocks; the Game Log ${st.hits[i]}, ${st.blocks[i]}`); }
   }
 }
 check('every skater\'s Game Log has hits and blocks, a whole number for every game', logOK, why.log);
 check('only a center has face-off wins', fowOK && fowCenters >= 2, why.fow || `${fowCenters} centers`);
-check('/api/detail for the three: the Game Log\'s games, no head-to-head, no last season', detailOK, why.detail);
+check('every skater\'s Game Log has time on ice (8 to 27 minutes), penalty minutes (0, 2 or 4) and plus/minus (-4 to 4)', moreOK, why.more);
+check('time on ice is the same in the Game Log, the shot table and the box score; penalty minutes the same in the Game Log and the box score', iceOK, why.ice);
+check('/api/detail for the three: this season is the Game Log\'s games', detailOK, why.detail);
+check('head-to-head: this season\'s meetings with tonight\'s opponent first, then older ones, each with its label', h2hOK, why.h2h);
+check('last season: a season\'s worth of whole numbers', prevOK, why.prev);
+check('asked as a tab of his own (own=1): the same answer, with tonight\'s opponent even when the board has no row of the stat', ownOK, why.own);
+check('a blocked-shots row\'s head-to-head rate on the board is counted from the same meetings', boardOK, why.board);
 check('the shot table has the Game Log\'s blocks and hits, game for game', zonesOK, why.zones);
 check('the position table\'s totals are the Game Log\'s sums', rankOK, why.rank);
 check('the box score of a past game has the Game Log\'s hits and blocks', boxOK && boxSeen >= skaters.length, why.box || `${boxSeen} box scores`);
 for (const r of goalies.slice(0, 2)) {
   const st = (await get(`/api/gamelog?player=${enc(r.player)}&sport=NHL`)).json.stats;
-  check(`a goalie has none of the three (${r.pos})`, !EXTRA.some(k => k in st), Object.keys(st).join(','));
+  check(`a goalie has none of the three, nor of the Game Log's three (${r.pos})`, !EXTRA.concat(LOG_ONLY).some(k => k in st), Object.keys(st).join(','));
+  const d = (await get(`/api/detail?player=${enc(r.player)}&sport=NHL&stat=hits&game=${enc(r.game)}&own=1`)).json;
+  check('...and nothing on a card for them either', same(d.vals, []) && same(d.h2h, []) && same(d.prev, []));
 }
 
 // ---- the development folder of real photos ----

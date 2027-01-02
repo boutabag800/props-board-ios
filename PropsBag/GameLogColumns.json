@@ -1,5 +1,5 @@
 {
-  "note": "The columns of the Game Log card and the cut-offs behind its cell colors, shared word for word by the iPhone app and the website. A column shows only when the server has numbers for its stat (or for one of its 'also' names). mid and hi are the lowest values that are yellow and green; anything under mid is pink. With flip, lower is better: a value of at most hi is green, at most mid is yellow, anything above is pink.",
+  "note": "The columns of the Game Log card and the cut-offs behind its cell colors, shared word for word by the iPhone app and the website. A column shows only when the server has numbers for its stat (or for one of its 'also' names). mid and hi are the lowest values that are yellow and green; anything under mid is pink. With flip, lower is better: a value of at most hi is green, at most mid is yellow, anything above is pink. With clock, the number is minutes and is written as minutes and seconds (17.5 is 17:30).",
   "colors": { "high": "#5FD896", "mid": "#F0C850", "low": "#F47C8C", "ink": "#10151B" },
   "sports": {
     "NBA": "basketball", "WNBA": "basketball", "NCAAB": "basketball", "WNCAAB": "basketball",
@@ -23,14 +23,17 @@
       { "stat": "blocks+steals", "label": "B+S", "mid": 2, "hi": 4 }
     ],
     "hockey": [
-      { "stat": "shots_onGoal", "label": "SOG", "mid": 2, "hi": 4 },
-      { "stat": "goals", "label": "G", "mid": 1, "hi": 2 },
-      { "stat": "assists", "label": "A", "mid": 1, "hi": 2 },
-      { "stat": "points", "also": ["goals+assists"], "label": "PTS", "mid": 1, "hi": 2 },
-      { "stat": "powerPlay_goals+assists", "label": "PPP", "mid": 1, "hi": 2 },
-      { "stat": "hits", "label": "HIT", "mid": 2, "hi": 4 },
-      { "stat": "blocks", "label": "BLK", "mid": 1, "hi": 3 },
+      { "stat": "goals", "label": "G", "mid": 0, "hi": 1 },
+      { "stat": "assists", "label": "A", "mid": 0, "hi": 1 },
+      { "stat": "points", "also": ["goals+assists"], "label": "PTS", "mid": 0, "hi": 2 },
+      { "stat": "plusMinus", "label": "+/-", "mid": 0, "hi": 1 },
+      { "stat": "penaltyMinutes", "label": "PIM", "flip": true, "mid": 2, "hi": 0 },
+      { "stat": "shots_onGoal", "label": "SOG", "mid": 1, "hi": 3 },
+      { "stat": "hits", "label": "HITS", "mid": 1, "hi": 2 },
+      { "stat": "blocks", "label": "BLK", "mid": 1, "hi": 2 },
       { "stat": "faceOffs_won", "label": "FOW", "mid": 5, "hi": 10 },
+      { "stat": "toi", "also": ["timeOnIce"], "label": "TOI", "clock": true, "mid": 12, "hi": 18 },
+      { "stat": "powerPlay_goals+assists", "label": "PPP", "mid": 0, "hi": 1 },
       { "stat": "goalie_saves", "label": "SV", "mid": 20, "hi": 30 }
     ],
     "football": [

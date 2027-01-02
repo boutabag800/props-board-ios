@@ -168,8 +168,8 @@ final class DetailModel: ObservableObject {
 
     // MARK: Tabs of his own (hockey's hits, blocked shots and face-off wins: OwnLine.swift)
 
-    /// His games for one of those stats, out of the Game Log answer. No head-to-head and no last season: the hockey
-    /// job writes this season's games only.
+    /// His games of this season for one of those stats, out of the Game Log answer. Head-to-head and last season are
+    /// filled in by `load()` from the server.
     private func ownData(_ stat: String) -> DetailData {
         var d = DetailData()
         if let log = gameLog {
@@ -223,11 +223,22 @@ final class DetailModel: ObservableObject {
         let mine = token
         let p = row
         if p.own {
-            // a tab of his own: his games are already here (the Game Log answer), and there is no sportsbook to have a
-            // line history or prices. Nothing is asked of the server for the tab itself.
+            // a tab of his own: this season's games are already here (the Game Log answer), so the card shows at once, and
+            // there is no sportsbook to have a line history or prices.
             data = ownData(p.stat)
             history = []
             opp = OppStatResponse()
+            // His last season and his games against tonight's opponent are asked for like any other stat's (the hockey
+            // job writes them) and fill in when they come. A move of his line keeps them: the stat is the same.
+            Task { [weak self] in
+                guard let more = try? await API.shared.ownDetail(p) else { return }
+                guard let self, mine == self.token, self.row.own, self.row.stat == p.stat else { return }
+                var d = self.data
+                d.h2h = more.h2h
+                d.prev = more.prev
+                d.opp = more.opp
+                self.data = d
+            }
         } else {
             let detailTask = Task { try? await API.shared.detail(p) }
             let historyTask = Task { try? await API.shared.lineHistory(p) }
@@ -467,7 +478,8 @@ final class DetailModel: ObservableObject {
     /// Head-to-head history can't be recovered this way: the backend only works out the opponent
     /// for the board's spelling.
     private func fillHistory(_ p: Prop, _ mine: Int) async {
-        // (a tab of his own has no last season and no head-to-head anywhere: the hockey job writes this season only)
+        // (a tab of his own gets its last season and head-to-head in `load()`, under the board's spelling, which is the
+        // one the hockey job files them under: there is no other spelling to try)
         guard mine == token, loaded, !p.own, data.prev.isEmpty || data.h2h.isEmpty else { return }
         let key = Fmt.norm(p.player)
         var candidates = [Fmt.playerName(p.player)]

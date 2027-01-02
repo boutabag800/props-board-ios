@@ -255,6 +255,13 @@ final class API {
         try await detail(player: p.player, sport: p.sport, stat: p.stat, game: p.game)
     }
 
+    /// The same lookup for a tab of the user's own (a hockey stat the board has no row of: OwnLine.swift), marked own=1
+    /// so the server does not count it as research of a prop. Only its last season and head-to-head are used: this
+    /// season's games come from the Game Log answer. (The website asks the same address, so both share the saved copy.)
+    func ownDetail(_ p: Prop) async throws -> DetailData {
+        try await get("api/detail", [("player", p.player), ("sport", p.sport), ("stat", p.stat), ("game", p.game), ("own", "1")])
+    }
+
     /// The same lookup under another spelling of the player's name (see DetailModel.fillHistory).
     func detail(player: String, sport: String, stat: String, game: String) async throws -> DetailData {
         try await get("api/detail", [("player", player), ("sport", sport), ("stat", stat), ("game", game)])

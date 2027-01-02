@@ -84,15 +84,17 @@ struct GameLogCard: View {
         return GameLogMath.table(cols, sport: m.row.sport, answer: answer, current: m.row.stat)
     }
 
-    /// The width a column's label needs at 10-point semibold, but not less than the cell's minimum.
-    private static func width(of label: String) -> CGFloat {
-        let w = (label as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 10, weight: .semibold)]).width
-        return max(minCell, ceil(w) + 8)
+    /// The width a column needs: its label at 10-point semibold, and for a clock column its widest text ("00:00" at the
+    /// cell's own size), but not less than the cell's minimum.
+    private static func width(of col: GLColumn) -> CGFloat {
+        let label = (col.label as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: 10, weight: .semibold)]).width
+        let text = col.clock ? ("00:00" as NSString).size(withAttributes: [.font: UIFont.monospacedDigitSystemFont(ofSize: 12.5, weight: .semibold)]).width : 0
+        return max(minCell, ceil(max(label, text)) + 8)
     }
 
     var body: some View {
         if let t = table, let colors = GLColumns.bundled?.colors {
-            let widths = t.columns.map { Self.width(of: $0.label) }
+            let widths = t.columns.map { Self.width(of: $0) }
             // the column of the stat on screen: the table slides just far enough to bring it into view
             let markedIndex = t.columns.firstIndex { $0.names.contains(m.row.stat) }
             VStack(alignment: .leading, spacing: 8) {

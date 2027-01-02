@@ -109,9 +109,16 @@ function baseStats(sport, pos, w) {
 
 // Hockey's three stats that have game logs but (almost) no sportsbook lines: hits, blocked shots and face-off wins
 // (props-board-site/tests/hockey_stats_contract.md). Only a center gets face-off wins, as on the real site, where the
-// daily hockey job leaves them out for a skater who hardly takes a draw.
+// daily hockey job leaves them out for a skater who hardly takes a draw. /api/detail answers for them like for any
+// other stat (this season, head-to-head, last season), also when the board has no row of the stat.
 const HOCKEY_EXTRA = ['hits', 'blocks', 'faceOffs_won'];
 const isHockeyExtra = (sport, stat) => sport === 'NHL' && HOCKEY_EXTRA.includes(stat);
+// ...and three more that are Game Log columns only, never props: time on ice (minutes), penalty minutes and plus/minus
+const HOCKEY_LOG_ONLY = ['toi', 'penaltyMinutes', 'plusMinus'];
+const iceMinutes = min => Math.round(Math.round(clamp(8 + min * 0.36, 8, 27) * 60) / 60 * 100) / 100;   // whole seconds, then minutes to two places: the same number the game page's box score has for that game
+function hockeyLogOnly(r, min) {
+  return { toi: iceMinutes(min), penaltyMinutes: r() < 0.12 ? 2 : r() < 0.03 ? 4 : 0, plusMinus: clamp(Math.round(normal(r, 0, 1.2)), -4, 4) };
+}
 function hockeyExtras(r, pos, w) {
   const one = (m, cv) => Math.max(0, Math.round(normal(r, m, Math.max(0.7, m * cv))));
   const out = { hits: one(pos === 'D' ? 1.8 : 1.3 + 0.9 * (1 - w), 0.6), blocks: one(pos === 'D' ? 1.9 : 0.6, 0.6) };
@@ -148,6 +155,7 @@ function buildTeam(sport, t, opp) {
   roles.forEach(([pos, w], i) => {
     const name = makeName(`${sport}${t.ab}${i}`), r = rng('log' + name), base = baseStats(sport, pos, w);
     const rx = rng('hkx' + name);   // the hockey extras draw from a stream of their own, so every other number stays as it was
+    const ry = rng('hky' + name);   // ...and so do the Game Log's three (time on ice, penalty minutes, plus/minus)
     const log = [], miss = new Map();                                    // soccer: a missed game is null (not in the squad) or 0 (on the bench)
     for (const [gi, g] of games.entries()) {
       if (soc) { const e = soccerGame(r, pos, w, i, gi); if (e.vals) log.push({ meta: g.meta, opp: g.opp, vals: e.vals, min: e.min, sc: e.sc }); else miss.set(g.meta, e.miss); continue; }
@@ -158,7 +166,9 @@ function buildTeam(sport, t, opp) {
       if (sport === 'NHL' && vals.points != null) { vals.assists = Math.min(vals.assists, vals.points); vals.shots_onGoal = Math.max(vals.shots_onGoal, vals.points - vals.assists); }
       if (vals.threePointersMade != null) vals.threePointersMade = Math.min(vals.threePointersMade, Math.floor(vals.points / 3));
       if (sport === 'NHL' && pos !== 'G') Object.assign(vals, hockeyExtras(rx, pos, w));
-      log.push({ meta: g.meta, opp: g.opp, vals: combos(sport, vals), min: Math.round(clamp(normal(r, 18 + 18 * w, 4), 6, 44)) });
+      const min = Math.round(clamp(normal(r, 18 + 18 * w, 4), 6, 44));
+      if (sport === 'NHL' && pos !== 'G') Object.assign(vals, hockeyLogOnly(ry, min));
+      log.push({ meta: g.meta, opp: g.opp, vals: combos(sport, vals), min });
     }
     PLAYERS.push({ name, sport, team: t.ab, key: t.key, pos, w, base, log, ...(soc ? { tg: games, miss } : {}) });
   });
@@ -182,6 +192,11 @@ function statBase(p, stat) {
   return [parts.reduce((a, k) => a + (p.base[k] ? p.base[k][0] : 0), 0), 0.3];
 }
 
+// Last season and head-to-head of hockey's three extra stats, as the hockey job writes them on the real site: head-to-head is
+// this season's meetings and then last season's (two made-up ones here), last season is a run of games around his own average.
+function extraBase(p, stat) { const v = p.log.map(x => x.vals[stat]).filter(x => x != null); return [v.length ? mean(v) : 0, 0.6]; }
+function extraOld(p, stat, n) { const r = rng('h2hx' + p.name + stat), [m, cv] = extraBase(p, stat); return Array.from({ length: n }, () => Math.max(0, Math.round(normal(r, m, Math.max(0.7, m * cv))))); }
+
 const UPDATED = new Date(START - 2 * HOUR).toISOString().replace(/\.\d+Z$/, 'Z');
 const ROWS = [];
 for (const g of SCHEDULE) {
@@ -190,6 +205,7 @@ for (const g of SCHEDULE) {
     for (const stat of Object.keys(p.log[0] ? p.log[0].vals : {})) {
       const extra = isHockeyExtra(p.sport, stat);
       if (extra && !(stat === 'blocks' && hasBlocksLine(p))) continue;   // no sportsbook line: the stat lives on the player's card only
+      if (p.sport === 'NHL' && HOCKEY_LOG_ONLY.includes(stat)) continue;   // a Game Log column only
       const r = rng('prop' + p.name + stat), vals = p.log.map(x => x.vals[stat]);
       const med = median(vals.slice(0, 20));
       const main = Math.max(0.5, Math.floor(med) + (r() < 0.55 ? 0.5 : -0.5));
@@ -197,7 +213,7 @@ for (const g of SCHEDULE) {
       if (main >= 6 && r() < 0.4) lines.push([Math.max(0.5, main - (main >= 20 ? 3 : 2)), 0]);
       if (extra) lines.splice(0, lines.length, [1.5, 1]);   // DraftKings posts blocked shots at 1.5
       for (const [line, isMain] of lines) {
-        const h2hVals = p.log.filter(x => x.opp === oppTeam.key).map(x => x.vals[stat]).concat(oldMeetings(p, stat, 6));
+        const h2hVals = p.log.filter(x => x.opp === oppTeam.key).map(x => x.vals[stat]).concat(extra ? extraOld(p, stat, 2) : oldMeetings(p, stat, 6));
         const season = pct(vals, 999, line, false) ?? 50;
         const fair = clamp(0.25 + 0.5 * season / 100, 0.22, 0.82);
         const n = isMain ? 1 + Math.floor(r() * 5) : 1;
@@ -211,12 +227,12 @@ for (const g of SCHEDULE) {
         const best = [...books].sort((x, y) => implied(x.split('|')[1]) - implied(y.split('|')[1]))[0].split('|')[0];
         const row = {
           avg_l10: round1(mean(vals.slice(0, 10))), avg_l5: round1(mean(vals.slice(0, 5))), book: best, books: books.join(','),
-          game: g.game, game_time: g.t, hit_h2h: extra ? null : pct(h2hVals, 999, line, false), hit_l10: pct(vals, 10, line, false),
+          game: g.game, game_time: g.t, hit_h2h: pct(h2hVals, 999, line, false), hit_l10: pct(vals, 10, line, false),
           hit_l20: pct(vals, 20, line, false), hit_l30: pct(vals, 30, line, false), hit_l5: pct(vals, 5, line, false),
           hit_season: pct(vals, 999, line, false), is_main: isMain, line, opp: oppTeam.nick.toLowerCase(), player: p.name,
           spark: JSON.stringify(vals.slice(0, 10)), sport: g.sport, stat, team: p.team, updated_at: UPDATED,
         };
-        row._und = { und_h2h: extra ? null : pct(h2hVals, 999, line, true), und_l10: pct(vals, 10, line, true), und_l20: pct(vals, 20, line, true), und_l30: pct(vals, 30, line, true), und_l5: pct(vals, 5, line, true), und_season: pct(vals, 999, line, true) };
+        row._und = { und_h2h: pct(h2hVals, 999, line, true), und_l10: pct(vals, 10, line, true), und_l20: pct(vals, 20, line, true), und_l30: pct(vals, 30, line, true), und_l5: pct(vals, 5, line, true), und_season: pct(vals, 999, line, true) };
         row._pos = p.pos;
         ROWS.push(row);
       }
@@ -379,9 +395,14 @@ function detail(q) {
   const opp = g ? team(p.sport, p.team === g.away ? g.home : g.away) : null;
   if (SOCCER[p.sport] && !p.log.some(x => x.vals[stat] != null)) return { vals: [], meta: [], h2h: [], h2hMeta: [], prev: [], opp: opp ? opp.nick.toLowerCase() : null };   // passes, tackles: no numbers
   const sr = soccerRealDetail(p, stat, opp); if (sr) return sr;                // development: a real soccer player's games
-  if (isHockeyExtra(p.sport, stat)) {   // this season's games only: the hockey job writes no head-to-head and no last season for them
-    const lg = (shortSeason > 0 ? p.log.slice(0, shortSeason) : p.log).filter(x => x.vals[stat] != null);
-    return { vals: lg.map(x => x.vals[stat]), meta: lg.map(x => x.meta), h2h: [], h2hMeta: [], prev: [], opp: opp && hasBlocksLine(p) && stat === 'blocks' ? opp.nick.toLowerCase() : null };
+  if (isHockeyExtra(p.sport, stat)) {   // the hockey job's rows: this season's games, head-to-head over this season and last, and last season
+    const lg = (shortSeason > 0 ? p.log.slice(0, shortSeason) : p.log).filter(x => x.vals[stat] != null), oppKey = opp ? opp.nick.toLowerCase() : null;
+    if (!lg.length) return { vals: [], meta: [], h2h: [], h2hMeta: [], prev: [], opp: oppKey };   // a goalie, or face-off wins of a skater who takes none
+    const meet = opp ? p.log.filter(x => x.opp === opp.key && x.vals[stat] != null) : [], old = opp ? extraOld(p, stat, 2) : [];
+    const rp = rng('prevx' + p.name + stat), [m, cv] = extraBase(p, stat);
+    return { vals: lg.map(x => x.vals[stat]), meta: lg.map(x => x.meta),
+      h2h: meet.map(x => x.vals[stat]).concat(old), h2hMeta: meet.map(x => x.meta).concat(old.map((_, i) => `${['3/14', '11/20', '10/9'][i % 3]}|${i % 2 ? '@' : 'vs'}|${opp.key}`)),   // last season's meetings, newest first
+      prev: Array.from({ length: 60 }, () => Math.max(0, Math.round(normal(rp, m * 0.95, Math.max(0.7, m * cv))))), opp: oppKey };
   }
   const vsOpp = opp ? p.log.filter(x => x.opp === opp.key) : [];
   const old = opp ? oldMeetings(p, stat, 6) : [];
@@ -629,7 +650,7 @@ function nhlSkater(p) {
   const g = p.log.map(x => {
     const on = x.vals.shots_onGoal ?? 0, bl = Math.round(on * (isD ? 0.85 : 0.4) + r() * 1.5), mi = Math.round(on * 0.5 + r() * 1.4);
     const a = Math.min(x.vals.assists ?? 0, x.vals.points ?? 0), goals = Math.min(on, Math.max(0, (x.vals.points ?? 0) - a));
-    return [metaDay(x.meta), x.opp, x.meta.includes('|vs|') ? 1 : 0, Math.round(60 * (isD ? 19 + 6 * p.w : 14 + 6 * p.w) + (r() - 0.5) * 200),
+    return [metaDay(x.meta), x.opp, x.meta.includes('|vs|') ? 1 : 0, (v => x.vals.toi != null ? Math.round(x.vals.toi * 60) : v)(Math.round(60 * (isD ? 19 + 6 * p.w : 14 + 6 * p.w) + (r() - 0.5) * 200)),   // his game log's time on ice, in seconds
       goals, a, on, (v => x.vals.blocks ?? v)(Math.round((isD ? 1.6 : 0.6) * 2 * r())), (v => x.vals.hits ?? v)(Math.round(2.4 * r())),   // his game log's blocks and hits (the draws are still made, so nothing else moves)
       spread9(r, on + bl + mi, shape), on, bl, mi, spread9(r, goals, GOAL_SHAPE)];
   });
@@ -774,7 +795,7 @@ const server = http.createServer(async (req, res) => {
       return send(res, 200, { players: q.get('sport') === 'NFL' ? list.map(([n, t]) => [n, t, NFLT.rosterPos(n)]) : q.get('sport') === 'NHL' ? list.map(([n, t]) => [n, t, GL.position(n)]) : list });
     }
     case '/api/games': return send(res, 200, { games: SCHEDULE.filter(g => g.sport === q.get('sport')).flatMap(g => [g.away, g.home].map(t => ({ game: g.game, game_time: g.t, team: t }))) });
-    case '/api/detail': M.noteOpen(user, q); return send(res, 200, detail(q));   // an open counts for Most Researched
+    case '/api/detail': if (q.get('own') !== '1') M.noteOpen(user, q); return send(res, 200, detail(q));   // an open counts for Most Researched (not a tab of the user's own: own=1)
     case '/api/movers': {   // Market Movers (props-board-site/tests/movers_contract.md, section 2)
       if (M.failing()) return send(res, 404, { error: 'Not found' });   // /__movers?fail=1: a server without the route
       if (!q.get('sport')) return send(res, 400, { error: 'missing params' });

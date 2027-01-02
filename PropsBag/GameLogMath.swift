@@ -21,10 +21,12 @@ struct GLColumn: Decodable, Equatable {
     let label: String
     let mid: Double
     let hi: Double
-    /// less is better (turnovers, interceptions thrown, fouls, cards)
+    /// less is better (turnovers, interceptions thrown, fouls, cards, penalty minutes)
     let flip: Bool
+    /// the number is minutes and is written as minutes and seconds (hockey's time on ice: 17.5 is "17:30")
+    let clock: Bool
 
-    private enum Keys: String, CodingKey { case stat, also, label, mid, hi, flip }
+    private enum Keys: String, CodingKey { case stat, also, label, mid, hi, flip, clock }
 
     init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: Keys.self)
@@ -34,6 +36,7 @@ struct GLColumn: Decodable, Equatable {
         mid = try c.decode(Double.self, forKey: .mid)
         hi = try c.decode(Double.self, forKey: .hi)
         flip = try c.decodeIfPresent(Bool.self, forKey: .flip) ?? false
+        clock = try c.decodeIfPresent(Bool.self, forKey: .clock) ?? false
     }
 
     /// The stat names this column answers to, the main one first.
@@ -175,6 +178,16 @@ enum GameLogMath {
         return String(format: "%.1f", v)
     }
 
+    /// A clock column's number: minutes written as minutes and seconds ("17:30" for 17.5), "-" with no number.
+    static func clock(_ v: Double?) -> String {
+        guard let v, v.isFinite else { return "-" }
+        let s = max(0, Int((v * 60).rounded()))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+
+    /// A cell's text for its column.
+    static func text(_ col: GLColumn, _ v: Double?) -> String { col.clock ? clock(v) : text(v) }
+
     /// "vs WSH" for a home game, "@ PHI" for an away game, from the game's tag "12/27|vs|WSH".
     static func oppText(_ tag: String) -> String {
         let p = tag.components(separatedBy: "|")
@@ -214,7 +227,7 @@ enum GameLogMath {
             if values.allSatisfy({ $0 == nil }) { continue }
             let same = games[..<i].filter { sameGame($0, g) }.count
             rows.append(GLRow(date: g.components(separatedBy: "|")[0], opp: oppText(g), values: values,
-                              cells: values.map(text), tiers: zip(used, values).map { tier($0.col, $1) }, tag: g, newer: same))
+                              cells: zip(used, values).map { text($0.col, $1) }, tiers: zip(used, values).map { tier($0.col, $1) }, tag: g, newer: same))
         }
         guard !rows.isEmpty else { return nil }
         let n = rows.count
