@@ -526,7 +526,7 @@ const metaDay = meta => {                                          // "12/27|vs|
 };
 const gameApi = makeGameApi({ PLAYERS, LEAGUE, rng, hash, clamp, metaDay, makeNameOnce, norm });   // /api/game: see game.mjs
 const gameLogApi = makeGameLogApi({ PLAYERS, rng, normal, getShort: () => shortSeason });   // /api/gamelog and basketball minutes, turnovers and fouls in /api/detail: see gamelog.mjs
-const posRankApi = makePosRankApi({ PLAYERS, NHL, rng, hash, norm, nhlId, START });   // nhlrc, nhlrl, nhlrr, nhlrd, nhlrg in /api/dvp: see posrank.mjs
+const posRankApi = makePosRankApi({ PLAYERS, NHL, rng, hash, norm, nhlId, START, photo: p => lentPhoto(p) });   // nhlrc, nhlrl, nhlrr, nhlrd, nhlrg in /api/dvp: see posrank.mjs
 const collegeApi = makeCollegeApi({ PLAYERS, LEAGUE, SCHEDULE, rng, hash, clamp, metaDay, makeNameOnce, norm, getShort: () => shortSeason });   // college tables in /api/dvp: see college.mjs
 
 const soccerApi = makeSoccerApi({ PLAYERS, SCHEDULE, rng, hash, metaDay, getShort: () => shortSeason });   // soccer tables in /api/dvp: see soccer.mjs
@@ -702,6 +702,18 @@ const NHL_REAL_AS = Object.fromEntries((process.env.NHL_REAL_AS || '').split(';'
 const realTable = name => {
   if (!NHL_REAL_DIR || !/^[a-z_]+$/.test(name)) return null;
   try { return JSON.parse(fs.readFileSync(path.join(NHL_REAL_DIR, name + '.json'), 'utf8')); } catch { return null; }
+};
+// The photo a made-up NHL player is lent when the server is started with NHL_REAL_DIR: a skater's from the file there
+// that is his own shot table (same name and id), a goalie's (he has no shot table) from faces.json in the same
+// folder, { name in letters only: address }. '' without the folder. His row in the position tables carries it too
+// (posrank.mjs), as on the real site, where both come from the NHL's feed.
+let lentFaces;
+const lentPhoto = p => {
+  if (!NHL_REAL_DIR || !p || p.sport !== 'NHL') return '';
+  const who = norm(p.name), real = realTable('pz_nhl' + who);
+  if (real && !NHL_REAL_AS[who] && norm(real.n) === who && real.id === nhlId(p)) return typeof real.hs === 'string' ? real.hs : '';
+  lentFaces ??= realTable('faces') ?? {};
+  return typeof lentFaces[who] === 'string' ? lentFaces[who] : '';
 };
 // /api/zones for hockey: the page asks for "nhl <name>" and "nhl <club>", and the site keeps letters only
 function nhlZones(q) {

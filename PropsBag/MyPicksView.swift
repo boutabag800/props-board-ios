@@ -468,7 +468,7 @@ struct MyPicksView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Remove from My Picks")
-                PlayerBadge(name: p.player, size: 34)
+                PlayerFace(name: p.player, sport: p.sport, team: p.team, size: 34)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("\(p.name) · \(Fmt.prettyStat(p.stat))")
                         .font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1).minimumScaleFactor(0.8)
@@ -679,7 +679,7 @@ struct MyPicksView: View {
             noteText = "\(item.side.letter) \(p.lineText) · \(future ? "game " + Fmt.gameTime(p.gameTime) : "waiting for the stats update")"
         }
         return HStack(spacing: 10) {
-            PlayerBadge(name: p.player, size: 32)
+            PlayerFace(name: p.player, sport: p.sport, team: p.team, size: 32)
             VStack(alignment: .leading, spacing: 1) {
                 Text("\(p.name)  \(p.team)").font(.system(size: 14, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(1)
                 Text("\(Fmt.prettyStat(p.stat)) · \(Fmt.weekday(p.gameTime))").font(.system(size: 12)).foregroundStyle(Theme.mute).lineLimit(1)

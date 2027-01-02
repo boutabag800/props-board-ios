@@ -9,8 +9,12 @@
 // has to handle: exact ties (twin players with the same numbers), players with 3, 7 and 15 games (so some lack
 // l5, l10 or l20), players with no last season, a club whose rank is missing, and one player whose name on the
 // board is spelled differently (listed in "al").
+//
+// A row's photo (hs) is '' unless the server lends its made-up players real ones (photo(p), see lentPhoto in
+// server.mjs): then a board player's row carries the same address as his shot table, as on the real site. The
+// app and the page read the photos for the cards that lead to a player card from these rows.
 
-export function makePosRankApi({ PLAYERS, NHL, rng, hash, norm, nhlId, START }) {
+export function makePosRankApi({ PLAYERS, NHL, rng, hash, norm, nhlId, START, photo = () => '' }) {
   const HOUR = 3600e3;
   const LETTER = { C: 'c', L: 'l', R: 'r', D: 'd', G: 'g' };
   const BOARD_POS = { C: 'C', LW: 'L', RW: 'R', D: 'D', G: 'G' };            // the mock's roles -> the table's letters
@@ -68,7 +72,7 @@ export function makePosRankApi({ PLAYERS, NHL, rng, hash, norm, nhlId, START }) 
         return { sog: v.shots_onGoal ?? 0, g, a, p: pts, ppp, hit: v.hits ?? hit, blk: v.blocks ?? blk };   // hits and blocks: his game log's
       });
       const prev = Array.from({ length: LAST_SEASON - Math.floor(rr() * 12) }, () => game(rr, p.w));
-      pl.push(entry(goalie ? 8478000 + hash(p.name) % 1000 : nhlId(p), p.name, p.team, '', log, prev, keys));
+      pl.push(entry(goalie ? 8478000 + hash(p.name) % 1000 : nhlId(p), p.name, p.team, photo(p) || '', log, prev, keys));
     }
     // the rest, in club order, with the odd games-played counts the app must handle
     const GP = [3, 7, 15, 34, 33, 31, 29, 34, 32, 28, 34, 30, 34, 26, 22, 34, 33, 18];

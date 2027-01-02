@@ -95,7 +95,7 @@ struct PropRowView: View {
                 .accessibilityAction(named: "Your Price") { onStarHold?() }
                 .accessibilityAction { onStar() }
 
-            PlayerBadge(name: row.player, size: 34)
+            PlayerFace(name: row.player, sport: row.sport, team: row.team, size: 34)
 
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 6) {

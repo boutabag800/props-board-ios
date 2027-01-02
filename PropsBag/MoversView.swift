@@ -486,7 +486,7 @@ struct MoversView: View {
             if let logo {
                 LogoView(url: logo, size: 30).frame(width: 32, height: 32)
             } else {
-                PlayerBadge(name: player, size: 32)
+                PlayerFace(name: player, sport: model.loadedSport ?? "", team: prop?.team ?? "", size: 32)
             }
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text)

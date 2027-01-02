@@ -74,6 +74,7 @@ final class RefData: ObservableObject {
         soccerIndex = nil; soccerTask = nil; soccerTried = nil
         boardPlayers = [:]; playersFailed = [:]
         PosRankCache.shared.reset()
+        HockeyFaces.shared.reset()
     }
 
     func ensurePlayers(_ sport: String) async {

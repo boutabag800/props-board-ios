@@ -150,7 +150,7 @@ extension MoversView {
             tapTarget(prop, fallback: k, label: words) {
                 HStack(spacing: 10) {
                     Text("\(i + 1)").font(.system(size: 13, weight: .bold)).monospacedDigit().foregroundStyle(Theme.mute).frame(minWidth: 18, alignment: .leading)
-                    PlayerBadge(name: o.player, size: 32)
+                    PlayerFace(name: o.player, sport: model.loadedSport ?? "", team: o.team, size: 32)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(o.name).font(.system(size: 15, weight: .semibold)).foregroundStyle(Theme.text).lineLimit(2).multilineTextAlignment(.leading)
                         Text("\(Fmt.num(o.line)) \(stat(o.stat)) · \(Books.name(o.book))").font(.system(size: 12)).foregroundStyle(Theme.mute).lineLimit(2).multilineTextAlignment(.leading)
@@ -192,7 +192,7 @@ extension MoversView {
         let up = m.to > m.from
         tapTarget(prop, fallback: k, label: "\(m.name), \(stat(m.stat)). Line \(up ? "rose" : "fell") from \(Fmt.num(m.from)) to \(Fmt.num(m.to)).") {
             VStack(spacing: 4) {
-                PlayerBadge(name: m.player, size: 34)
+                PlayerFace(name: m.player, sport: model.loadedSport ?? "", team: m.team, size: 34)
                 Text(Fmt.initialName(m.name)).font(.system(size: 12, weight: .semibold)).foregroundStyle(Theme.text)
                     .lineLimit(1).minimumScaleFactor(0.75)
                 Text(stat(m.stat)).font(.system(size: 11)).foregroundStyle(Theme.mute).lineLimit(2).multilineTextAlignment(.center)

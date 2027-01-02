@@ -1,0 +1,429 @@
+{
+ "note": "Cases of the rule that puts an NHL player's photo on the cards that lead to his player card (tests/row_photo_contract.md). The website's tests/row_photo_page_test.mjs and the app's Checks/face_book_check.swift both run every case; the app keeps a copy at Checks/face_cases.json and the page test fails if the two files differ.",
+ "tables": [
+  {
+   "pos": "C",
+   "stats": [
+    "sog"
+   ],
+   "pl": [
+    {
+     "id": 8478402,
+     "n": "Connor Mack",
+     "t": "EDM",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/EDM/8478402.png"
+    },
+    {
+     "id": 8480001,
+     "n": "Éric O'Neil-Smith",
+     "t": "MTL",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/MTL/8480001.png"
+    },
+    {
+     "id": 8480002,
+     "n": "Mikko Aalto",
+     "t": "CAR",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/CAR/8480002.png"
+    },
+    {
+     "id": 8480004,
+     "n": "Emil Petersen",
+     "t": "VAN",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/VAN/8480004.png"
+    },
+    {
+     "id": 8480006,
+     "n": "Noah Photoless",
+     "t": "BOS",
+     "hs": ""
+    },
+    {
+     "id": 8480007,
+     "n": "Matt Twin",
+     "t": "NYR",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/NYR/8480007.png"
+    },
+    {
+     "id": 8480008,
+     "n": "Matt Twin",
+     "t": "NYR",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/NYR/8480008.png"
+    },
+    {
+     "id": 8480009,
+     "n": "Plain Address",
+     "t": "DAL",
+     "hs": "http://assets.nhle.com/mugs/nhl/20262027/DAL/8480009.png"
+    },
+    {
+     "id": 8480010,
+     "n": "Script Address",
+     "t": "DAL",
+     "hs": "javascript:alert(1)"
+    },
+    {
+     "id": 8480011,
+     "n": "Jesse Share",
+     "t": "SEA",
+     "hs": ""
+    }
+   ],
+   "al": {}
+  },
+  {
+   "pos": "L",
+   "stats": [
+    "sog"
+   ],
+   "pl": [
+    {
+     "id": 8471590,
+     "n": "Wynnius Jarvis",
+     "t": "EDM",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/EDM/8471590.png"
+    },
+    {
+     "id": 8480012,
+     "n": "Jesse Share",
+     "t": "UTA",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/UTA/8480012.png"
+    }
+   ],
+   "al": {
+    "8471590": [
+     "wynnjarvis"
+    ],
+    "8480012": [
+     "jshare",
+     ""
+    ]
+   }
+  },
+  {
+   "pos": "D",
+   "stats": [
+    "sog"
+   ],
+   "pl": [
+    {
+     "id": 8480003,
+     "n": "Mikko Aalto",
+     "t": "NYI",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/NYI/8480003.png"
+    },
+    {
+     "id": 8480005,
+     "n": "Emil Petersen",
+     "t": "VAN",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/VAN/8480005.png"
+    },
+    {
+     "id": 8478402,
+     "n": "Connor Mack",
+     "t": "EDM",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/EDM/8478402.png"
+    },
+    {
+     "n": "No Id",
+     "t": "BOS",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/BOS/1.png"
+    },
+    {
+     "id": "8480013",
+     "n": "Text Id",
+     "t": "WPG",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/WPG/8480013.png"
+    }
+   ],
+   "al": {}
+  },
+  {
+   "pos": "G",
+   "stats": [
+    "sv"
+   ],
+   "pl": [
+    {
+     "id": 8480020,
+     "n": "Goalie Gus",
+     "t": "TOR",
+     "hs": "https://assets.nhle.com/mugs/nhl/20262027/TOR/8480020.png"
+    }
+   ],
+   "al": {}
+  }
+ ],
+ "cases": [
+  {
+   "player": "Connor Mack",
+   "club": null,
+   "want": "https://assets.nhle.com/mugs/nhl/20262027/EDM/8478402.png",
+   "why": "a name only one ranked player has: his photo, whatever the club"
+  },
+  {
+   "player": "connor   MACK",
+   "club": "ZZZ",
+   "want": "https://assets.nhle.com/mugs/nhl/20262027/EDM/8478402.png",
+   "why": "capitals and spaces do not matter, and the club is not looked at"
+  },
+  {
+   "player": "Eric ONeil Smith",
+   "club": null,
+   "want": "https://assets.nhle.com/mugs/nhl/20262027/MTL/8480001.png",
+   "why": "accents, apostrophes and hyphens do not matter"
+  },
+  {
+   "player": "Wynn Jarvis",
+   "club": null,
+   "want": "https://assets.nhle.com/mugs/nhl/20262027/EDM/8471590.png",
+   "why": "the board's own spelling, which the table lists for him"
+  },
+  {
+   "player": "Wynnius Jarvis",
+   "club": null,
+   "want": "https://assets.nhle.com/mugs/nhl/20262027/EDM/8471590.png",
+   "why": "and the table's spelling"
+  },
+  {
+   "player": "Goalie Gus",
+   "club": null,
+   "want": "https://assets.nhle.com/mugs/nhl/20262027/TOR/8480020.png",
+   "why": "a goalie has one too"
+  },
+  {
+   "player": "Text Id",
+   "club": null,
+   "want": "https://assets.nhle.com/mugs/nhl/20262027/WPG/8480013.png",
+   "why": "an id written as text is an id"
+  },
+  {
+   "player": "Mikko Aalto",
+   "club": "CAR",
+   "want": "https://assets.nhle.com/mugs/nhl/20262027/CAR/8480002.png",
+   "why": "two players share the name: the one whose club is the card's"
+  },
+  {
+   "player": "Mikko Aalto",
+   "club": "NYI",
+   "want": "https://assets.nhle.com/mugs/nhl/20262027/NYI/8480003.png",
+   "why": "and the other one for the other club"
+  },
+  {
+   "player": "Mikko Aalto",
+   "club": null,
+   "want": null,
+   "why": "two share the name and the card names no club: no photo"
+  },
+  {
+   "player": "Mikko Aalto",
+   "club": "",
+   "want": null,
+   "why": "an empty club is no club"
+  },
+  {
+   "player": "Mikko Aalto",
+   "club": "BOS",
+   "want": null,
+   "why": "two share the name and neither is at the card's club: no photo"
+  },
+  {
+   "player": "Emil Petersen",
+   "club": "VAN",
+   "want": null,
+   "why": "two share the name and the club: it cannot be told which, so no photo"
+  },
+  {
+   "player": "Matt Twin",
+   "club": "NYR",
+   "want": null,
+   "why": "the same for two in one table"
+  },
+  {
+   "player": "Noah Photoless",
+   "club": null,
+   "want": null,
+   "why": "a ranked player with no photo"
+  },
+  {
+   "player": "Jesse Share",
+   "club": "SEA",
+   "want": null,
+   "why": "two share the name and the card's own has no photo: never the other one's"
+  },
+  {
+   "player": "Jesse Share",
+   "club": "UTA",
+   "want": "https://assets.nhle.com/mugs/nhl/20262027/UTA/8480012.png",
+   "why": "while the other one's card gets his own"
+  },
+  {
+   "player": "J Share",
+   "club": null,
+   "want": "https://assets.nhle.com/mugs/nhl/20262027/UTA/8480012.png",
+   "why": "a spelling the table lists for one of them is his alone"
+  },
+  {
+   "player": "Plain Address",
+   "club": null,
+   "want": null,
+   "why": "an address that is not https counts as no photo"
+  },
+  {
+   "player": "Script Address",
+   "club": null,
+   "want": null,
+   "why": "and so does one that is not a web address at all"
+  },
+  {
+   "player": "No Id",
+   "club": null,
+   "want": null,
+   "why": "a row without an id is not a player"
+  },
+  {
+   "player": "Nobody Here",
+   "club": null,
+   "want": null,
+   "why": "a name no ranked player has"
+  },
+  {
+   "player": "",
+   "club": null,
+   "want": null,
+   "why": "no name"
+  },
+  {
+   "player": "1234 -- !!",
+   "club": null,
+   "want": null,
+   "why": "a name with no letters"
+  }
+ ],
+ "addresses": [
+  {
+   "in": "https://assets.nhle.com/mugs/nhl/20262027/BOS/8479325.png",
+   "ok": true,
+   "why": "the NHL's own address"
+  },
+  {
+   "in": "https://a.espncdn.com/i/headshots/nhl/players/full/3900169.png?w=96&h=70",
+   "ok": true,
+   "why": "another host, with a question mark"
+  },
+  {
+   "in": "https://example.com:8443/a_b~c/d%20e.png",
+   "ok": true,
+   "why": "a port and percent signs"
+  },
+  {
+   "in": "https://example.com/",
+   "ok": true,
+   "why": "a bare host with its slash"
+  },
+  {
+   "in": "https://assets.nhle.com/mugs/nhl/20262027/BOS/9999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999.png",
+   "ok": true,
+   "why": "exactly 300 characters"
+  },
+  {
+   "in": "https://assets.nhle.com/mugs/nhl/20262027/BOS/99999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999999.png",
+   "ok": false,
+   "why": "301 characters"
+  },
+  {
+   "in": "https://example.com",
+   "ok": false,
+   "why": "no path at all"
+  },
+  {
+   "in": "http://assets.nhle.com/mugs/a.png",
+   "ok": false,
+   "why": "not https"
+  },
+  {
+   "in": "HTTPS://assets.nhle.com/mugs/a.png",
+   "ok": false,
+   "why": "the scheme in capitals"
+  },
+  {
+   "in": "//assets.nhle.com/mugs/a.png",
+   "ok": false,
+   "why": "no scheme"
+  },
+  {
+   "in": "javascript:alert(1)",
+   "ok": false,
+   "why": "a script"
+  },
+  {
+   "in": "data:image/png;base64,AAAA",
+   "ok": false,
+   "why": "a picture written out"
+  },
+  {
+   "in": "https://user:pw@example.com/a.png",
+   "ok": false,
+   "why": "a name and password before the host"
+  },
+  {
+   "in": "https://exa mple.com/a.png",
+   "ok": false,
+   "why": "a space in the host"
+  },
+  {
+   "in": "https://example.com/a b.png",
+   "ok": false,
+   "why": "a space in the path"
+  },
+  {
+   "in": " https://example.com/a.png",
+   "ok": false,
+   "why": "a space in front"
+  },
+  {
+   "in": "https://example.com/a.png\n",
+   "ok": false,
+   "why": "a line break at the end"
+  },
+  {
+   "in": "https://example.com/a\".png",
+   "ok": false,
+   "why": "a quotation mark"
+  },
+  {
+   "in": "https://example.com/a'.png",
+   "ok": false,
+   "why": "an apostrophe"
+  },
+  {
+   "in": "https://example.com/<a>.png",
+   "ok": false,
+   "why": "angle brackets"
+  },
+  {
+   "in": "https://example.com/a\\b.png",
+   "ok": false,
+   "why": "a backslash"
+  },
+  {
+   "in": "https://example.com/é.png",
+   "ok": false,
+   "why": "a letter outside plain ASCII"
+  },
+  {
+   "in": "https://-example.com/a.png",
+   "ok": false,
+   "why": "a host that starts with a hyphen"
+  },
+  {
+   "in": "https:///a.png",
+   "ok": false,
+   "why": "no host"
+  },
+  {
+   "in": "",
+   "ok": false,
+   "why": "nothing"
+  }
+ ]
+}

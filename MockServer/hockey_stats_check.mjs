@@ -12,7 +12,9 @@
 //   - that a skater's hits and blocks are the same numbers everywhere the app shows them: his shot table
 //     (/api/zones), the position table (/api/dvp?sport=nhlr…) and the box score of a past game (/api/game);
 //   - the development folder of real photos (NHL_REAL_DIR): a file that is a made-up skater's own table lends its
-//     photo only, while any other file is still served whole.
+//     photo only, while any other file is still served whole; his row in the position tables carries the same
+//     photo (the app and the page read the photos for the cards that lead to a player card from those rows), a
+//     goalie's comes from faces.json, and without the folder no row has one.
 // Prints one line per check and a pass/fail count, stops the servers and exits non-zero on any failure.
 //   node MockServer/hockey_stats_check.mjs
 
@@ -155,10 +157,22 @@ for (const r of goalies.slice(0, 2)) {
   // a: his own table as it was on an older day (no games left in it), with a photo; b: another skater's table altogether
   fs.writeFileSync(path.join(dir, `pz_nhl${fold(a.player)}.json`), JSON.stringify({ ...za, hs: PHOTO, g: [] }));
   fs.writeFileSync(path.join(dir, `pz_nhl${fold(b.player)}.json`), JSON.stringify({ ...zb, n: 'Somebody Else', id: 1, hs: PHOTO, g: zb.g.slice(0, 3) }));
+  // a goalie has no shot table: his photo is in faces.json. A skater's own file goes before it.
+  const PHOTO_G = 'https://photos.invalid/goalie.png', keeper = goalies[0];
+  fs.writeFileSync(path.join(dir, 'faces.json'), JSON.stringify({ [fold(keeper.player)]: PHOTO_G, [fold(a.player)]: 'https://photos.invalid/not-this-one.png', [fold(skaters[2].player)]: 5 }));
   const get2 = await start({ NHL_REAL_DIR: dir });
   const ya = (await get2(`/api/zones?player=${enc('nhl ' + a.player)}&opp=nhl`)).json.pz, yb = (await get2(`/api/zones?player=${enc('nhl ' + b.player)}&opp=nhl`)).json.pz;
   check('a file that is his own table lends the photo only: the games are made fresh', ya.hs === PHOTO && same({ ...ya, hs: '' }, { ...za, hs: '' }) && ya.g.length > 0);
   check('any other file is served whole', yb.n === 'Somebody Else' && yb.g.length === 3 && yb.hs === PHOTO);
+  // the position tables: every row of all five, with and without the folder
+  const ranked = async g => { const out = []; for (const k of 'clrdg') { const t = (await g(`/api/dvp?sport=nhlr${k}`)).json.dvp; for (const r of t.pl) out.push({ ...r, names: [fold(r.n), ...((t.al || {})[String(r.id)] || [])] }); } return out; };
+  const plain = await ranked(get), lent = await ranked(get2), of = (rows, name) => rows.filter(r => r.names.includes(fold(name)));
+  check('without the folder no row of the position tables has a photo', plain.length > 200 && plain.every(r => r.hs === ''), `${plain.filter(r => r.hs !== '').length} of ${plain.length}`);
+  check('with it, a skater\'s row carries the photo of his own file, the one his shot table shows', of(lent, a.player).length === 1 && of(lent, a.player)[0].hs === PHOTO && ya.hs === PHOTO, JSON.stringify(of(lent, a.player).map(r => r.hs)));
+  check('a goalie\'s row carries the photo faces.json gives him', of(lent, keeper.player).length === 1 && of(lent, keeper.player)[0].hs === PHOTO_G, JSON.stringify(of(lent, keeper.player).map(r => r.hs)));
+  check('a file that is not his own table lends his row nothing, and neither does an entry that is not text', of(lent, b.player).every(r => r.hs === '') && of(lent, skaters[2].player).every(r => r.hs === ''));
+  check('nobody else\'s row gets a photo', lent.filter(r => r.hs !== '').length === 2 && lent.length === plain.length, `${lent.filter(r => r.hs !== '').length} rows with one`);
+  check('the rows are the same otherwise', same(lent.map(r => ({ ...r, hs: '' })), plain.map(r => ({ ...r, hs: '' }))));
   try { fs.rmSync(dir, { recursive: true, force: true }); } catch {}
 }
 

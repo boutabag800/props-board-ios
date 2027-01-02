@@ -178,7 +178,7 @@ struct SearchResultsView: View {
 
     private func row(_ p: SearchPlayer, query: String) -> some View {
         HStack(spacing: 10) {
-            PlayerBadge(name: p.player, size: 34)
+            PlayerFace(name: p.player, sport: p.sport, team: p.team, size: 34)
             VStack(alignment: .leading, spacing: 1) {
                 highlighted(p.player, query)
                     .font(.system(size: 15))
